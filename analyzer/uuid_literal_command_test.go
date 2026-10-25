@@ -11,10 +11,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/plystra/data/analyzer"
 	"github.com/plystra/data/protocol"
 )
 
 func TestUUIDLiteralCompilerCommandAnalyzeAndEmit(t *testing.T) {
+	invalid := strings.ReplaceAll(uuidLiteralSource, "01234567-89AB-CDEF-0123-456789ABCDEF", "0123456789abcdef0123456789abcdef")
+	checkLiteralCompilerCommand(t, []analyzer.Snapshot{uuidLiteralSnapshot(uuidLiteralSource), uuidLiteralSnapshot(invalid)}, "'01234567-89ab-cdef-0123-456789abcdef'::uuid", "UUID")
+}
+
+func checkLiteralCompilerCommand(t *testing.T, snapshots []analyzer.Snapshot, literal, field string) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	binary := filepath.Join(t.TempDir(), "data-compiler.exe")
@@ -25,12 +32,8 @@ func TestUUIDLiteralCompilerCommandAnalyzeAndEmit(t *testing.T) {
 	}
 	identity := protocol.CompilerIdentity{ModulePath: protocol.ModulePath, ModuleVersion: "v0.0.0-test", ModuleChecksum: "h1:" + base64.StdEncoding.EncodeToString(make([]byte, 32)), ManifestDigest: "sha256:" + strings.Repeat("2", 64), CommandImportPath: protocol.CommandImportPath, AnalyzeProtocol: protocol.AnalyzeSchema, EmitProtocol: protocol.EmitSchema, DeclarationLanguage: protocol.DeclarationLanguage, GoToolchain: "go1.26"}
 	buildContext := protocol.BuildContext{GOOS: runtime.GOOS, GOARCH: runtime.GOARCH}
-	for _, invalid := range []bool{false, true} {
-		body := uuidLiteralSource
-		if invalid {
-			body = strings.ReplaceAll(body, "01234567-89AB-CDEF-0123-456789ABCDEF", "0123456789abcdef0123456789abcdef")
-		}
-		snapshot := uuidLiteralSnapshot(body)
+	for index, snapshot := range snapshots {
+		invalid := index == 1
 		manifest, err := protocol.WriteSnapshot(filepath.Join(t.TempDir(), "source"), snapshot)
 		if err != nil {
 			t.Fatal(err)
@@ -47,12 +50,12 @@ func TestUUIDLiteralCompilerCommandAnalyzeAndEmit(t *testing.T) {
 		}
 		if invalid {
 			if analyzed.Status != protocol.StatusRejected || analyzed.Output.Valid {
-				t.Fatal("public compiler accepted malformed UUID")
+				t.Fatal("public compiler accepted malformed literal")
 			}
 			continue
 		}
 		if analyzed.Status != protocol.StatusSucceeded || !analyzed.Output.Valid {
-			t.Fatalf("public UUID analyze: %v", analyzed.Diagnostics)
+			t.Fatalf("public literal analyze: %v", analyzed.Diagnostics)
 		}
 		emit := protocol.EmitRequest{Schema: protocol.EmitSchema, Phase: protocol.EmitPhase, RequestID: "uuid-emit", Compiler: identity, Build: buildContext, Analyze: analyzed.Output, AnalyzeDigest: analyzed.Output.Digest, FrozenModelDigest: "sha256:" + strings.Repeat("3", 64), Assignments: []protocol.EmitAssignment{{MemberID: "identities.records/v1", Resource: "database.primary", ResourceContract: "data.database/v1", Provider: "github.com/plystra/data/postgres.New", Backend: "postgres/v1", AllowedRoot: "dataaccess/database.primary"}}}
 		emit.InputDigest, err = protocol.EmitInputDigest(emit)
@@ -62,22 +65,22 @@ func TestUUIDLiteralCompilerCommandAnalyzeAndEmit(t *testing.T) {
 		var emitted protocol.EmitResponse
 		runCheckCompiler(t, ctx, binary, emit, &emitted)
 		if emitted.Status != protocol.StatusSucceeded || protocol.ValidateEmitResponse(emit, emitted) != nil {
-			t.Fatalf("public UUID emit: %v", emitted.Diagnostics)
+			t.Fatalf("public literal emit: %v", emitted.Diagnostics)
 		}
 		var schema, query, provider bool
 		for _, artifact := range emitted.Output.Artifacts {
 			text := string(artifact.Bytes)
 			switch {
 			case strings.HasSuffix(artifact.Path, "/schema.sql"):
-				schema = strings.Contains(text, "DEFAULT '01234567-89ab-cdef-0123-456789abcdef'::uuid")
+				schema = strings.Contains(text, "DEFAULT "+literal)
 			case strings.HasSuffix(artifact.Path, "/read.sql"):
-				query = strings.Contains(text, `WHERE "id" = '01234567-89ab-cdef-0123-456789abcdef'::uuid`)
+				query = strings.Contains(text, `WHERE "id" = `+literal)
 			case strings.HasSuffix(artifact.Path, "/provider.go"):
-				provider = strings.Contains(text, "01234567-89ab-cdef-0123-456789abcdef") && strings.Contains(text, ".UUID")
+				provider = strings.Contains(text, literal) && strings.Contains(text, "."+field)
 			}
 		}
 		if !schema || !query || !provider {
-			t.Fatalf("public UUID artifacts incomplete: schema=%t query=%t provider=%t", schema, query, provider)
+			t.Fatalf("public literal artifacts incomplete: schema=%t query=%t provider=%t", schema, query, provider)
 		}
 	}
 }

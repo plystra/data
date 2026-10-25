@@ -13,17 +13,20 @@ const uuidLiteralText = "01234567-89AB-CDEF-0123-456789ABCDEF"
 const uuidLiteralSQL = "'01234567-89ab-cdef-0123-456789abcdef'::uuid"
 
 func uuidLiteralSchemaMember() postgres.SchemaMember {
-	value := declaration.UUID(uuidLiteralText)
+	return literalSchemaMember(declaration.TypeUUID, declaration.UUID(uuidLiteralText), declaration.UUID("ffffffff-ffff-ffff-ffff-ffffffffffff"), declaration.UUID("00000000-0000-0000-0000-000000000000"))
+}
+
+func literalSchemaMember(kind declaration.ScalarType, value, updated, invalid declaration.Value) postgres.SchemaMember {
 	table := declaration.Table{ID: "records", Columns: []declaration.Column{
 		{ID: "id", Type: declaration.TypeInt64},
-		{ID: "identity", Type: declaration.TypeUUID, Default: value},
-		{ID: "optional", Type: declaration.TypeUUID, Nullable: true},
+		{ID: "identity", Type: kind, Default: value},
+		{ID: "optional", Type: kind, Nullable: true},
 	}, Constraints: []declaration.Constraint{
 		{ID: "records-pk", Kind: declaration.ConstraintPrimaryKey, Columns: []string{"id"}},
-		{ID: "nonzero", Kind: declaration.ConstraintCheck, Check: declaration.Predicate{Kind: declaration.PredicateNotEqual, Left: declaration.ColumnRef{Column: "identity"}, Value: declaration.UUID("00000000-0000-0000-0000-000000000000")}},
+		{ID: "allowed", Kind: declaration.ConstraintCheck, Check: declaration.Predicate{Kind: declaration.PredicateNotEqual, Left: declaration.ColumnRef{Column: "identity"}, Value: invalid}},
 	}}
 	projection := []declaration.Projection{{Column: "identity"}, {Column: "optional"}}
-	results := []declaration.ResultField{{ID: "identity", Source: "identity", Type: declaration.TypeUUID}, {ID: "optional", Source: "optional", Type: declaration.TypeUUID, Nullable: true}}
+	results := []declaration.ResultField{{ID: "identity", Source: "identity", Type: kind}, {ID: "optional", Source: "optional", Type: kind, Nullable: true}}
 	return postgres.SchemaMember{MemberID: "identities.records/v1", Resource: "database.primary", Model: declaration.Model{
 		Namespace: "identities", Tables: []declaration.Table{table},
 		Migrations: []declaration.Migration{{ID: "initial", Version: 1,
@@ -34,8 +37,8 @@ func uuidLiteralSchemaMember() postgres.SchemaMember {
 			{ID: "default", Operation: declaration.OperationInsert, Table: declaration.Ref{Symbol: "records"}, Assignments: []declaration.Assignment{{Column: "id", Value: declaration.Int64(1)}}, Returning: projection, Results: results},
 			{ID: "insert", Operation: declaration.OperationInsert, Table: declaration.Ref{Symbol: "records"}, Assignments: []declaration.Assignment{{Column: "id", Value: declaration.Int64(2)}, {Column: "identity", Value: value}}, Returning: projection, Results: results},
 			{ID: "read", Operation: declaration.OperationSelect, Table: declaration.Ref{Symbol: "records"}, Projection: projection, Results: results, Predicate: declaration.Predicate{Kind: declaration.PredicateEqual, Left: declaration.ColumnRef{Column: "identity"}, Value: value}, Ordering: []declaration.Ordering{{Column: "id", Direction: declaration.OrderingAscending}}},
-			{ID: "update", Operation: declaration.OperationUpdate, Table: declaration.Ref{Symbol: "records"}, Assignments: []declaration.Assignment{{Column: "identity", Value: declaration.UUID("ffffffff-ffff-ffff-ffff-ffffffffffff")}}, Predicate: declaration.Predicate{Kind: declaration.PredicateEqual, Left: declaration.ColumnRef{Column: "id"}, Value: declaration.Int64(2)}, Returning: projection, Results: results},
-			{ID: "invalid", Operation: declaration.OperationInsert, Table: declaration.Ref{Symbol: "records"}, Assignments: []declaration.Assignment{{Column: "id", Value: declaration.Int64(3)}, {Column: "identity", Value: declaration.UUID("00000000-0000-0000-0000-000000000000")}}},
+			{ID: "update", Operation: declaration.OperationUpdate, Table: declaration.Ref{Symbol: "records"}, Assignments: []declaration.Assignment{{Column: "identity", Value: updated}}, Predicate: declaration.Predicate{Kind: declaration.PredicateEqual, Left: declaration.ColumnRef{Column: "id"}, Value: declaration.Int64(2)}, Returning: projection, Results: results},
+			{ID: "invalid", Operation: declaration.OperationInsert, Table: declaration.Ref{Symbol: "records"}, Assignments: []declaration.Assignment{{Column: "id", Value: declaration.Int64(3)}, {Column: "identity", Value: invalid}}},
 		},
 		Plans: []declaration.Plan{
 			{ID: "create", Statements: []declaration.PlanStatement{

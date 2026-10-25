@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -106,6 +107,9 @@ func Bytes(value string) Value    { return Value{Kind: TypeBytes, Set: true, Byt
 
 // UUID accepts the hyphenated 8-4-4-4-12 hexadecimal form, checked by Normalize.
 func UUID(value string) Value { return Value{Kind: TypeUUID, Set: true, String: value} }
+
+// Timestamp returns a finite RFC3339Nano literal, checked by Normalize.
+func Timestamp(value string) Value { return Value{Kind: TypeTimestamp, Set: true, String: value} }
 
 // Parameter is one named typed query input.
 type Parameter struct {
@@ -851,7 +855,7 @@ func validateCheck(table Table, predicate Predicate) error {
 				return fmt.Errorf("%w: CHECK text literal", ErrInvalidSchema)
 			}
 			closed.String = value.String
-		case TypeUUID:
+		case TypeUUID, TypeTimestamp:
 			if err := validateValue(value); err != nil {
 				return err
 			}
@@ -1465,7 +1469,7 @@ func validateValue(value Value) error {
 	if !value.Set {
 		return nil
 	}
-	if !validScalar(value.Kind) || value.Kind == TypeTimestamp {
+	if !validScalar(value.Kind) {
 		return fmt.Errorf("%w: value kind %q", ErrUnsupported, value.Kind)
 	}
 	if value.Kind == TypeUUID {
@@ -1477,6 +1481,14 @@ func validateValue(value Value) error {
 		}
 		if value != (Value{Kind: TypeUUID, Set: true, String: value.String}) {
 			return fmt.Errorf("%w: UUID literal has ignored fields", ErrInvalidSchema)
+		}
+	}
+	if value.Kind == TypeTimestamp {
+		if _, err := time.Parse(time.RFC3339Nano, value.String); err != nil {
+			return fmt.Errorf("%w: timestamp literal must be a finite RFC3339Nano value", ErrInvalidSchema)
+		}
+		if value != (Value{Kind: TypeTimestamp, Set: true, String: value.String}) {
+			return fmt.Errorf("%w: timestamp literal has ignored fields", ErrInvalidSchema)
 		}
 	}
 	if value.Kind == TypeString && !utf8.ValidString(value.String) {

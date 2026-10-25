@@ -73,7 +73,16 @@ pattern. PostgreSQL emission uses lower-case text with an explicit `::uuid`
 cast. Defaults, assignments, predicates, CHECKs, migrations and atomic plans
 share this literal form. Programmatic Go callers may use `declaration.UUID`,
 but helper calls remain forbidden inside authored declaration roots.
-Timestamp literal/default parsing remains unsupported.
+Timestamp defaults and literals use
+`declaration.Value{Kind: declaration.TypeTimestamp, Set: true, String: "2026-10-25T12:34:56.123456789+09:00"}`.
+The string is parsed with Go's `time.Parse(time.RFC3339Nano, ...)`, requires an
+explicit timezone, and represents a finite instant. Relative values such as
+`now`, infinite values, date-only text and invalid dates are rejected.
+PostgreSQL emission converts to UTC, truncates to microseconds without
+rounding, and adds an explicit `::timestamptz` cast. Zero time remains a
+present value distinct from NULL. The authored text remains part of the
+logical model and digest. Programmatic callers may use `declaration.Timestamp`;
+authored roots still require keyed values and cannot call helpers.
 PostgreSQL stores `uint64` as `NUMERIC(20,0)` and preserves its full
 range from zero through 18446744073709551615 without floating-point conversion.
 Nullable uint64 results use `*uint64`. Generated requests, rows, and atomic-plan
@@ -124,8 +133,7 @@ predicate grammar: comparisons against a same-type column of the same table or
 a closed literal, nested AND/OR, and IS NULL/IS NOT NULL. It rejects parameters,
 cross-table/member references, empty expressions, ignored fields, and authored
 SQL before lowering. Literals support bool, bytes (hex), finite float64, int64,
-uint64, UUID in the hyphenated form above, and UTF-8 text without NUL;
-timestamp literals remain unsupported.
+uint64, UUID and timestamp in the forms above, and UTF-8 text without NUL.
 Expression depth and node counts are bounded, and normalized expressions are
 deep copies included in logical digests. This is a bounded CHECK subset:
 functions, arithmetic, regex, subqueries, and arbitrary SQL are not accepted.

@@ -55,16 +55,21 @@ func TestPostgresUUIDLiteralsAndRollback(t *testing.T) {
 }
 
 func TestCompileUUIDLiteralProvidersPostgresIntegration(t *testing.T) {
+	checkLiteralProviders(t, uuidLiteralSchemaMember, "package contract\nimport \"context\"\ntype Request struct{}\ntype Row struct { Identity [16]byte; Optional *[16]byte }\ntype Resource interface { Default(context.Context, Request) (Row, error); Insert(context.Context, Request) (Row, error); Read(context.Context, Request) ([]Row, error); Update(context.Context, Request) (Row, error) }\n", "uuidliteral")
+}
+
+func checkLiteralProviders(t *testing.T, makeMember func() compiler.SchemaMember, contract, fixture string) {
+	t.Helper()
 	for _, race := range []bool{false, true} {
 		t.Run(strconv.FormatBool(race), func(t *testing.T) {
 			ctx, backend := checkDatabase(t)
-			member := uuidLiteralSchemaMember()
+			member := makeMember()
 			migrations, err := compiler.CompileMigrations([]compiler.SchemaMember{member}, "compiler/uuid", compiler.MigrationHistory{})
 			if err != nil {
 				t.Fatal(err)
 			}
 			applyChecks(t, ctx, backend, migrations)
-			root := analyzer.Root{MemberID: member.MemberID, AccessID: "identities.access/v1", AccessPackage: "example.com/uuidfixture/contract", AccessType: "Resource"}
+			root := analyzer.Root{MemberID: member.MemberID, AccessID: "identities.access/v1", AccessPackage: "example.com/literalfixture/contract", AccessType: "Resource"}
 			for index := range member.Model.Queries {
 				query := &member.Model.Queries[index]
 				if query.ID == "invalid" {
@@ -104,12 +109,12 @@ func TestCompileUUIDLiteralProvidersPostgresIntegration(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			write("go.mod", []byte("module example.com/uuidfixture\n\ngo 1.26\n\nrequire github.com/plystra/data v0.0.0\n\nreplace github.com/plystra/data => "+strconv.Quote(filepath.ToSlash(repository))+"\n"))
-			write("contract/contract.go", []byte("package contract\nimport \"context\"\ntype Request struct{}\ntype Row struct { Identity [16]byte; Optional *[16]byte }\ntype Resource interface { Default(context.Context, Request) (Row, error); Insert(context.Context, Request) (Row, error); Read(context.Context, Request) ([]Row, error); Update(context.Context, Request) (Row, error) }\n"))
+			write("go.mod", []byte("module example.com/literalfixture\n\ngo 1.26\n\nrequire github.com/plystra/data v0.0.0\n\nreplace github.com/plystra/data => "+strconv.Quote(filepath.ToSlash(repository))+"\n"))
+			write("contract/contract.go", []byte(contract))
 			for _, artifact := range artifacts {
 				write(artifact.Path, []byte(artifact.Source))
 			}
-			data, err := os.ReadFile(filepath.Join("testdata", "uuidliteral", "provider_integration_test.go.txt"))
+			data, err := os.ReadFile(filepath.Join("testdata", fixture, "provider_integration_test.go.txt"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -118,7 +123,7 @@ func TestCompileUUIDLiteralProvidersPostgresIntegration(t *testing.T) {
 			if race {
 				args = append(args, "-race")
 			}
-			args = append(args, "./providers/identities.records/v1", "-run", "^TestGeneratedUUIDLiterals$", "-count=1", "-timeout=45s")
+			args = append(args, "./providers/identities.records/v1", "-run", "^TestGenerated(UUID|Timestamp)Literals$", "-count=1", "-timeout=45s")
 			runAccessFixture(t, directory, args...)
 		})
 	}

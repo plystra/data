@@ -27,6 +27,31 @@ var Reader = declaration.Member[database.Resource]{
  }},
 }`
 	const contract = "package database\nimport (\"context\"; \"time\")\ntype Request struct{ Occurred time.Time }\ntype Row struct{ Occurred time.Time; Optional *time.Time }\ntype Resource interface{ Read(context.Context, Request) (Row, error) }\n"
+	exports := timestampStandardExports(t)
+	for _, test := range []struct {
+		name, contract string
+		valid          bool
+	}{
+		{"timestamp", contract, true},
+		{"alias", strings.ReplaceAll(contract, "Occurred time.Time", "Occurred Stamp") + "\ntype Stamp = time.Time\n", true},
+		{"string request", strings.Replace(contract, "Request struct{ Occurred time.Time", "Request struct{ Occurred string", 1), false},
+		{"named wrapper", strings.Replace(contract, "Row struct{ Occurred time.Time", "Row struct{ Occurred Stamp", 1) + "\ntype Stamp time.Time\n", false},
+		{"non-null result", strings.Replace(contract, "Optional *time.Time", "Optional time.Time", 1), false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			snapshot := sourceSnapshot(body, analyzer.ResourceContract{ImportPath: "github.com/plystra/data/database", TypeName: "Resource", ID: resourceID})
+			snapshot.Packages[1].Files[0].Content = []byte(test.contract)
+			snapshot.StandardExports = exports
+			result, err := analyzer.Analyze(snapshot)
+			if err != nil || result.Valid != test.valid || (!test.valid && !hasCode(result, analyzer.CodeAccessContractMismatch)) {
+				t.Fatalf("timestamp access mapping = %#v, %v", result, err)
+			}
+		})
+	}
+}
+
+func timestampStandardExports(t *testing.T) []analyzer.StandardExport {
+	t.Helper()
 	command := exec.Command("go", "list", "-deps", "-export", "-f", "{{if .Export}}{{.ImportPath}}|{{.Export}}{{end}}", "time")
 	command.Env = append(os.Environ(), "GOWORK=off")
 	output, err := command.Output()
@@ -48,24 +73,5 @@ var Reader = declaration.Member[database.Resource]{
 		}
 		exports = append(exports, analyzer.StandardExport{ImportPath: importPath, Content: content})
 	}
-	for _, test := range []struct {
-		name, contract string
-		valid          bool
-	}{
-		{"timestamp", contract, true},
-		{"alias", strings.ReplaceAll(contract, "Occurred time.Time", "Occurred Stamp") + "\ntype Stamp = time.Time\n", true},
-		{"string request", strings.Replace(contract, "Request struct{ Occurred time.Time", "Request struct{ Occurred string", 1), false},
-		{"named wrapper", strings.Replace(contract, "Row struct{ Occurred time.Time", "Row struct{ Occurred Stamp", 1) + "\ntype Stamp time.Time\n", false},
-		{"non-null result", strings.Replace(contract, "Optional *time.Time", "Optional time.Time", 1), false},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			snapshot := sourceSnapshot(body, analyzer.ResourceContract{ImportPath: "github.com/plystra/data/database", TypeName: "Resource", ID: resourceID})
-			snapshot.Packages[1].Files[0].Content = []byte(test.contract)
-			snapshot.StandardExports = exports
-			result, err := analyzer.Analyze(snapshot)
-			if err != nil || result.Valid != test.valid || (!test.valid && !hasCode(result, analyzer.CodeAccessContractMismatch)) {
-				t.Fatalf("timestamp access mapping = %#v, %v", result, err)
-			}
-		})
-	}
+	return exports
 }

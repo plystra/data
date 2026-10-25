@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"example.com/uuidfixture/contract"
-	access "example.com/uuidfixture/providers/identities.records/v1"
+	"example.com/literalfixture/contract"
+	access "example.com/literalfixture/providers/identities.records/v1"
 	"github.com/plystra/data/postgres"
 	"github.com/plystra/kernel/configuration"
 )

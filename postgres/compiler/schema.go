@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/plystra/data/declaration"
 )
@@ -280,6 +281,18 @@ func defaultSQL(columnType declaration.ScalarType, value declaration.Value) (str
 		return strconv.FormatUint(value.Uint64, 10), nil
 	case declaration.TypeUUID:
 		return "'" + strings.ToLower(value.String) + "'::uuid", nil
+	case declaration.TypeTimestamp:
+		instant, err := time.Parse(time.RFC3339Nano, value.String)
+		if err != nil {
+			return "", fmt.Errorf("timestamp literal is not a finite RFC3339Nano value")
+		}
+		instant = instant.UTC().Truncate(time.Microsecond)
+		year, era := instant.Year(), ""
+		if year <= 0 {
+			// Go uses astronomical years; PostgreSQL represents year zero as 1 BC.
+			year, era = 1-year, " BC"
+		}
+		return fmt.Sprintf("'%04d%s%s'::timestamptz", year, instant.Format("-01-02T15:04:05.999999Z07:00"), era), nil
 	default:
 		return "", fmt.Errorf("defaults for scalar type %q are unsupported", value.Kind)
 	}
