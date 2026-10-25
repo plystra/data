@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/plystra/data/analyzer"
+	"github.com/plystra/data/declaration"
 	"github.com/plystra/data/protocol"
 )
 
@@ -122,11 +123,18 @@ func TestValidateAnalyzeResponseBindsTypedQueryMethods(t *testing.T) {
 		{name: "wrong cardinality", edit: func(root *analyzer.Root) { root.QueryMethods[0].Cardinality = "exactly_one" }},
 		{name: "unknown request package", edit: func(root *analyzer.Root) { root.QueryMethods[0].RequestPackage = "example.com/other" }},
 		{name: "unexported row", edit: func(root *analyzer.Root) { root.QueryMethods[0].RowType = "row" }},
+		{name: "wrong exported request", edit: func(root *analyzer.Root) { root.QueryMethods[0].RequestType = "Row" }},
+		{name: "wrong exported row", edit: func(root *analyzer.Root) { root.QueryMethods[0].RowType = "Request" }},
+		{name: "listed wrong row package", edit: func(root *analyzer.Root) { root.QueryMethods[0].RowPackage = "example.com/model" }},
+		{name: "changed field mapping", edit: func(root *analyzer.Root) { root.Model.Queries[0].Results[0].GoField = "Other" }},
+		{name: "changed declaration symbol", edit: func(root *analyzer.Root) { root.Symbol = "Another" }},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			changed := base
 			changed.Output.Roots = append([]analyzer.Root(nil), base.Output.Roots...)
 			changed.Output.Roots[0].QueryMethods = append([]analyzer.QueryMethod(nil), base.Output.Roots[0].QueryMethods...)
+			changed.Output.Roots[0].Model.Queries = append([]declaration.Query(nil), base.Output.Roots[0].Model.Queries...)
+			changed.Output.Roots[0].Model.Queries[0].Results = append([]declaration.ResultField(nil), base.Output.Roots[0].Model.Queries[0].Results...)
 			test.edit(&changed.Output.Roots[0])
 			var err error
 			changed.OutputDigest, err = analyzer.ResultDigest(changed.Output.Roots, changed.Diagnostics, changed.Truncated)
@@ -136,6 +144,86 @@ func TestValidateAnalyzeResponseBindsTypedQueryMethods(t *testing.T) {
 			changed.Output.Digest = changed.OutputDigest
 			if err := protocol.ValidateAnalyzeResponse(request, changed); err == nil {
 				t.Fatal("rehashed invalid query method inventory was accepted")
+			}
+		})
+	}
+}
+
+func TestValidateAnalyzeResponseRequiresSelectedSourceRoots(t *testing.T) {
+	request := validRequest(t)
+	base := protocol.HandleAnalyze(request)
+	for _, drop := range []bool{false, true} {
+		changed := base
+		changed.Output.Roots = append([]analyzer.Root(nil), base.Output.Roots...)
+		if drop {
+			changed.Output.Roots = nil
+		} else {
+			changed.Output.Roots[0].Model.Namespace = "invented"
+		}
+		var err error
+		changed.OutputDigest, err = analyzer.ResultDigest(changed.Output.Roots, changed.Diagnostics, changed.Truncated)
+		if err != nil {
+			t.Fatal(err)
+		}
+		changed.Output.Digest = changed.OutputDigest
+		if err := protocol.ValidateAnalyzeResponse(request, changed); err == nil {
+			t.Fatal("rehashed missing or changed selected-source roots accepted")
+		}
+	}
+	if err := os.RemoveAll(request.Snapshot.Root); err != nil {
+		t.Fatal(err)
+	}
+	if err := protocol.ValidateAnalyzeResponse(request, base); err == nil {
+		t.Fatal("root facts accepted after their source snapshot was removed")
+	}
+}
+
+func TestValidateAnalyzeResponsePreservesSelectedSourceFailure(t *testing.T) {
+	request := validRequest(t)
+	snapshot := validSourceSnapshot()
+	snapshot.Packages[1].Files[0].Content = append(snapshot.Packages[1].Files[0].Content, []byte("\nvar _ int = \"wrong type\"\n")...)
+	replaceRequestSnapshot(t, &request, snapshot)
+	response := protocol.HandleAnalyze(request)
+	if response.Status != protocol.StatusRejected || len(response.Output.Roots) != 1 || !hasDiagnosticCode(response.Diagnostics, analyzer.CodeTypeCheck) {
+		t.Fatalf("source rejection = %#v", response)
+	}
+	if err := protocol.ValidateAnalyzeResponse(request, response); err != nil {
+		t.Fatal(err)
+	}
+	response.Status, response.Output.Valid, response.Diagnostics = protocol.StatusSucceeded, true, nil
+	var err error
+	response.OutputDigest, err = analyzer.ResultDigest(response.Output.Roots, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response.Output.Digest = response.OutputDigest
+	if err := protocol.ValidateAnalyzeResponse(request, response); err == nil {
+		t.Fatal("rehashed success suppressed a selected-source type error")
+	}
+}
+
+func TestValidateAnalyzeResponseUsesTargetArchitectureForRoots(t *testing.T) {
+	for _, arch := range []string{"386", "amd64"} {
+		t.Run(arch, func(t *testing.T) {
+			request := validRequest(t)
+			request.Build.GOARCH = arch
+			snapshot := typedAccessSnapshot()
+			access := string(snapshot.Packages[2].Files[0].Content)
+			access = strings.Replace(access, `import "context"`, `import ("context";"unsafe")`, 1)
+			access = strings.Replace(access, "ID int64", "ID [unsafe.Sizeof(uintptr(0))*4]byte", 1)
+			snapshot.Packages[2].Files[0].Content = []byte(access)
+			snapshot.Packages[3].Files[0].Content = bytes.ReplaceAll(snapshot.Packages[3].Files[0].Content, []byte(`"int64"`), []byte(`"uuid"`))
+			replaceRequestSnapshot(t, &request, snapshot)
+			response := protocol.HandleAnalyze(request)
+			if arch == "386" {
+				if response.Status != protocol.StatusSucceeded || len(response.Output.Roots) != 1 {
+					t.Fatalf("386 UUID access = %#v", response)
+				}
+			} else if response.Status != protocol.StatusRejected || len(response.Output.Roots) != 0 || !hasDiagnosticCode(response.Diagnostics, analyzer.CodeAccessContractMismatch) {
+				t.Fatalf("amd64 invalid UUID access = %#v", response)
+			}
+			if err := protocol.ValidateAnalyzeResponse(request, response); err != nil {
+				t.Fatal(err)
 			}
 		})
 	}
@@ -158,6 +246,8 @@ func TestValidateAnalyzeResponseBindsCallablePlanMethod(t *testing.T) {
 		{name: "missing", edit: func(root *analyzer.Root) { root.PlanMethods = nil }},
 		{name: "unknown request package", edit: func(root *analyzer.Root) { root.PlanMethods[0].RequestPackage = "example.com/other" }},
 		{name: "unexported result", edit: func(root *analyzer.Root) { root.PlanMethods[0].ResultType = "result" }},
+		{name: "wrong exported request", edit: func(root *analyzer.Root) { root.PlanMethods[0].RequestType = "PlanResult" }},
+		{name: "wrong exported result", edit: func(root *analyzer.Root) { root.PlanMethods[0].ResultType = "PlanRequest" }},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			changed := base
@@ -345,6 +435,51 @@ var Injected = declaration.Member[declaration.NoAccess]{Namespace: "injected"}
 	response = protocol.HandleAnalyze(request)
 	if response.Status != protocol.StatusRejected || !hasDiagnosticCode(response.Diagnostics, analyzer.CodeDuplicateSymbol) {
 		t.Fatalf("eligible duplicate root = %#v", response)
+	}
+	if err := protocol.ValidateAnalyzeResponse(request, response); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestValidateAnalyzeResponseRetainsRejectedRootsDeterministically(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		code analyzer.DiagnosticCode
+		id   string
+	}{
+		{name: "duplicate", code: analyzer.CodeDuplicateSymbol, id: "accounts.user/v1"},
+		{name: "root limit", code: analyzer.CodeLimitExceeded, id: "accounts.other/v1"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			request := validRequest(t)
+			snapshot := validSourceSnapshot()
+			snapshot.Limits.MaxRoots = 1
+			snapshot.Limits.MaxDiagnostics = 1
+			for _, suffix := range []string{"one", "two"} {
+				snapshot.Packages = append(snapshot.Packages, analyzer.Package{
+					ImportPath: "example.com/other/" + suffix, RootEligibility: analyzer.RootEligible,
+					Files: []analyzer.SourceFile{{Path: "other.go", Content: []byte(`package other
+import "github.com/plystra/data/declaration"
+//plystra:data ` + test.id + `
+var Other = declaration.Member[declaration.NoAccess]{Namespace:"other"}
+`)}},
+				})
+			}
+			request.Limits = snapshot.Limits
+			replaceRequestSnapshot(t, &request, snapshot)
+			for iteration := 0; iteration < 32; iteration++ {
+				response := protocol.HandleAnalyze(request)
+				if response.Status != protocol.StatusRejected || !response.Truncated || len(response.Output.Roots) != 1 || !hasDiagnosticCode(response.Diagnostics, test.code) {
+					t.Fatalf("rejected bounded roots = %#v", response)
+				}
+				if response.Output.Roots[0].PackagePath != "example.com/model" {
+					t.Fatalf("retained root depends on package traversal: %#v", response.Output.Roots)
+				}
+				if err := protocol.ValidateAnalyzeResponse(request, response); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
 	}
 }
 

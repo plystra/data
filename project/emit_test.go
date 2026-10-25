@@ -71,7 +71,15 @@ func TestPrepareEmitRequestBindsAccessSourceBuildAndResourceFacts(t *testing.T) 
 			case "access":
 				assignments[1].Access = "access.another"
 			case "source":
-				analysis.Snapshot.Packages[0].Files[0].Digest = "sha256:" + strings.Repeat("3", 64)
+				snapshot, err := protocol.LoadSnapshot(analysis.Snapshot)
+				if err != nil {
+					t.Fatal(err)
+				}
+				snapshot.Packages[0].Files[0].Content = append(snapshot.Packages[0].Files[0].Content, []byte("\n// changed source input\n")...)
+				analysis.Snapshot, err = protocol.WriteSnapshot(filepath.Join(t.TempDir(), "source"), snapshot)
+				if err != nil {
+					t.Fatal(err)
+				}
 			case "build":
 				analysis.Build.BuildTags = []string{"other"}
 			case "configuration":
@@ -86,6 +94,21 @@ func TestPrepareEmitRequestBindsAccessSourceBuildAndResourceFacts(t *testing.T) 
 				t.Fatalf("%s was not bound: %v", change, err)
 			}
 		})
+	}
+}
+
+func TestPrepareEmitRequestRejectsRehashedSourceMethodMismatch(t *testing.T) {
+	analysis, response, assignments, configured := emitInputs(t)
+	response.Output.Roots[0].QueryMethods[0].RowType = "Request"
+	var err error
+	response.OutputDigest, err = analyzer.ResultDigest(response.Output.Roots, response.Diagnostics, response.Truncated)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response.Output.Digest = response.OutputDigest
+	request, err := project.PrepareEmitRequest("example.com/app", analysis, response, assignments, configured)
+	if !errors.Is(err, project.ErrCompilerResponse) || !reflect.DeepEqual(request, protocol.EmitRequest{}) {
+		t.Fatalf("mismatched source method reached emission: %#v, %v", request, err)
 	}
 }
 

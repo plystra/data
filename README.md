@@ -551,6 +551,16 @@ compiler, stages selected source and standard type inputs, and returns a
 validated analysis result. `--format json` emits
 `plystra.data-analysis/v1`; `--tags` and `--offline` follow input inspection.
 The selected Data module's full checksum must be present in Project `go.sum`.
+Accepting a digested analysis result reopens the retained private snapshot,
+verifies its source and selected standard exports, and repeats static analysis
+for the recorded target architecture. Returned roots, including normalized
+models, declaration provenance and exact query/plan method types, must match
+the source-derived roots; source errors cannot be reported as success by
+dropping diagnostics and recomputing a digest. Duplicate and over-limit roots
+are discovered in package-path order, preserving deterministic rejection.
+Callers of `protocol.ValidateAnalyzeResponse` must keep the snapshot available
+until validation finishes. The command owns that lifetime and still executes
+no authored initialization or application tests.
 The command leaves Project files unchanged and does not emit or install
 generated access, activate members, or alter Core selection.
 

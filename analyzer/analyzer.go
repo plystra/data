@@ -533,7 +533,13 @@ func (i *sourceImporter) Import(importPath string) (*types.Package, error) {
 }
 
 func (a *analysis) discoverRoots() {
-	for _, pkg := range a.packages {
+	paths := make([]string, 0, len(a.packages))
+	for importPath := range a.packages {
+		paths = append(paths, importPath)
+	}
+	sort.Strings(paths)
+	for _, importPath := range paths {
+		pkg := a.packages[importPath]
 		if pkg.source.RootEligibility != RootEligible {
 			continue
 		}
@@ -541,7 +547,8 @@ func (a *analysis) discoverRoots() {
 			a.discoverFile(pkg, file)
 		}
 	}
-	for _, pkg := range a.packages {
+	for _, importPath := range paths {
+		pkg := a.packages[importPath]
 		if pkg.source.RootEligibility != RootEligible {
 			continue
 		}

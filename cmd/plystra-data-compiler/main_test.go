@@ -649,6 +649,9 @@ func runAnalyzeSnapshotWithBuild(t *testing.T, snapshot analyzer.Snapshot, build
 	if err := protocol.ReadFrame(&stdout, &response); err != nil || stdout.Len() != 0 {
 		t.Fatalf("analyze response = %#v, %v; remaining=%d", response, err, stdout.Len())
 	}
+	if err := protocol.ValidateAnalyzeResponse(request, response); err != nil {
+		t.Fatalf("analyze response validation: %v", err)
+	}
 	return response
 }
 

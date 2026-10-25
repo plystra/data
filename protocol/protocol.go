@@ -263,6 +263,7 @@ func HandleAnalyze(request AnalyzeRequest) AnalyzeResponse {
 
 // ValidateAnalyzeResponse checks a compiler result before the Data command
 // accepts any discovered member or diagnostic as Project analysis output.
+// Digested results require the selected source snapshot to remain available.
 func ValidateAnalyzeResponse(request AnalyzeRequest, response AnalyzeResponse) error {
 	if err := ValidateAnalyzeRequest(request); err != nil {
 		return fmt.Errorf("invalid analyze request: %w", err)
@@ -309,6 +310,15 @@ func ValidateAnalyzeResponse(request AnalyzeRequest, response AnalyzeResponse) e
 	valid := len(response.Diagnostics) == 0 && !response.Truncated
 	if response.Output.Valid != valid || (response.Status == StatusSucceeded) != valid {
 		return fmt.Errorf("analyze response validity or status mismatch")
+	}
+	snapshot, err := LoadSnapshot(request.Snapshot)
+	if err != nil {
+		return fmt.Errorf("analyze source snapshot could not be verified")
+	}
+	snapshot.TargetGOARCH = request.Build.GOARCH
+	verified, err := analyzer.Analyze(snapshot)
+	if err != nil || verified.Valid != response.Output.Valid || !jsonEqual(verified.Roots, response.Output.Roots) {
+		return fmt.Errorf("analyze roots or validity do not match the selected source snapshot")
 	}
 	return nil
 }
