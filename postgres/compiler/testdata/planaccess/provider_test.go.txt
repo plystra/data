@@ -29,7 +29,7 @@ func (backend *recorder) Exec(ctx context.Context, plan database.Plan) (database
 
 func validResult() database.Result {
 	return database.Result{Statements: []database.StatementResult{
-		{Rows: [][]database.Value{{database.StringArgument("a@example.test"), database.Int64Argument(11), database.BoolArgument(true), database.Float64Argument(1.5), database.Uint64Argument(^uint64(0)), database.NullArgument()}}, AffectedRows: 1},
+		{Rows: [][]database.Value{{database.StringArgument("a@example.test"), database.Int64Argument(11), database.BoolArgument(true), database.Float64Argument(1.5), database.Uint64Argument(^uint64(0)), database.UUIDArgument([16]byte{0: 1, 15: 255}), database.NullArgument()}}, AffectedRows: 1},
 		{Rows: [][]database.Value{{database.Int64Argument(12), database.BytesArgument([]byte("digest"))}}, AffectedRows: 1},
 		{AffectedRows: 1},
 	}}
@@ -40,7 +40,7 @@ func TestGeneratedPlanProviderContract(t *testing.T) {
 	provider, err := access.New(backend)
 	if err != nil { t.Fatal(err) }
 	var resource contract.Resource = provider
-	request := contract.Request{AccountID: 11, SessionID: 12, Email: "a@example.test", Digest: []byte("digest"), Active: true, Score: 1.5, Quota: ^uint64(0)}
+	request := contract.Request{AccountID: 11, SessionID: 12, Email: "a@example.test", Digest: []byte("digest"), Active: true, Score: 1.5, Quota: ^uint64(0), Identity: [16]byte{0: 1, 15: 255}}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	output, err := resource.Register(ctx, request)
@@ -48,13 +48,15 @@ func TestGeneratedPlanProviderContract(t *testing.T) {
 		t.Fatalf("typed plan result = %#v, %v", output, err)
 	}
 	if output.Quota != request.Quota || backend.plan.Inputs["quota"].Uint64 != request.Quota { t.Fatal("unsigned plan input or output lost value") }
-	if backend.calls != 1 || backend.ctx != ctx || len(backend.plan.Statements) != 3 || backend.plan.Validate() != nil || len(backend.plan.Inputs) != 7 {
+	if output.Identity != request.Identity || backend.plan.Inputs["identity"].UUID != request.Identity { t.Fatal("UUID plan input or output lost bytes") }
+	if backend.calls != 1 || backend.ctx != ctx || len(backend.plan.Statements) != 3 || backend.plan.Validate() != nil || len(backend.plan.Inputs) != 8 {
 		t.Fatal("plan was split, lost context or lost request bindings")
 	}
-	if ref := backend.plan.Statements[1].Args[2].FromResult; ref == nil || ref.Statement != "account" || ref.Column != 1 {
+	if ref := backend.plan.Statements[1].Args[3].FromResult; ref == nil || ref.Statement != "account" || ref.Column != 1 {
 		t.Fatal("earlier result binding was lost")
 	}
-	if ref := backend.plan.Statements[1].Args[3].FromResult; ref == nil || ref.Statement != "account" || ref.Column != 4 { t.Fatal("unsigned earlier result binding was lost") }
+	if ref := backend.plan.Statements[1].Args[4].FromResult; ref == nil || ref.Statement != "account" || ref.Column != 4 { t.Fatal("unsigned earlier result binding was lost") }
+	if ref := backend.plan.Statements[1].Args[2].FromResult; ref == nil || ref.Statement != "account" || ref.Column != 5 { t.Fatal("UUID earlier result binding was lost") }
 	for _, statement := range backend.plan.Statements {
 		if strings.Contains(statement.SQL, request.Email) { t.Fatal("request value was interpolated into SQL") }
 	}
@@ -64,7 +66,7 @@ func TestGeneratedPlanProviderContract(t *testing.T) {
 		t.Fatal("request or result bytes alias backend storage")
 	}
 	backend.result = validResult()
-	backend.result.Statements[0].Rows[0][5] = database.StringArgument("")
+	backend.result.Statements[0].Rows[0][6] = database.StringArgument("")
 	output, err = resource.Register(ctx, request)
 	if err != nil || output.Note == nil || *output.Note != "" { t.Fatal("nullable value lost presence", err) }
 	for _, test := range []struct {

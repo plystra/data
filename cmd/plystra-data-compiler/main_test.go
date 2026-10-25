@@ -157,7 +157,7 @@ func TestCompilerCommandEmitsOnlyOneStagedFrame(t *testing.T) {
 }
 
 func TestCompilerCommandEmitsTypedAccessProvider(t *testing.T) {
-	for _, kind := range []declaration.ScalarType{declaration.TypeInt64, declaration.TypeUint64} {
+	for _, kind := range []declaration.ScalarType{declaration.TypeInt64, declaration.TypeUint64, declaration.TypeUUID} {
 		t.Run(string(kind), func(t *testing.T) {
 			model, err := (declaration.Member[struct{}]{Namespace: "accounts", Tables: []declaration.Table{{ID: "users", Columns: []declaration.Column{{ID: "id", Type: kind}}}}, Queries: []declaration.Query{{
 				ID: "get", Method: "Get", Operation: declaration.OperationSelect, Cardinality: declaration.CardinalityExactlyOne, Table: declaration.Ref{Symbol: "users"},

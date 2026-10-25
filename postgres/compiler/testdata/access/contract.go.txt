@@ -16,6 +16,7 @@ type Request struct {
 	Token  []byte
 	Score  float64
 	Quota  uint64
+	Identity [16]byte
 }
 
 type Row struct {
@@ -25,10 +26,12 @@ type Row struct {
 	Token          []byte
 	Score          float64
 	Quota          uint64
+	Identity [16]byte
 	OptionalKey    *int64
 	OptionalText   *string
 	OptionalActive *bool
 	OptionalToken  *[]byte
 	OptionalScore  *float64
 	OptionalQuota  *uint64
+	OptionalIdentity *[16]byte
 }

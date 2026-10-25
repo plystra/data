@@ -320,6 +320,8 @@ func driverArguments(arguments []db.Argument) []any {
 			values[index] = argument.Int64
 		case db.ValueUint64:
 			values[index] = argument.Uint64
+		case db.ValueUUID:
+			values[index] = pgtype.UUID{Bytes: argument.UUID, Valid: true}
 		case db.ValueFloat64:
 			values[index] = argument.Float64
 		case db.ValueBool:
@@ -342,6 +344,8 @@ func resultValue(value any) (db.Value, error) {
 		return db.StringArgument(typed), nil
 	case []byte:
 		return db.BytesArgument(typed), nil
+	case [16]byte:
+		return db.UUIDArgument(typed), nil
 	case int64:
 		return db.Int64Argument(typed), nil
 	case int32:

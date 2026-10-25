@@ -18,6 +18,7 @@ type Request struct {
 	Active bool
 	Score float64
 	Quota uint64
+	Identity [16]byte
 }
 
 type Result struct {
@@ -28,5 +29,6 @@ type Result struct {
 	Active bool
 	Score float64
 	Quota uint64
+	Identity [16]byte
 	Note *string
 }

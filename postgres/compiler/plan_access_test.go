@@ -54,11 +54,11 @@ func TestCompilePlanAccessProvidersDeterminismAndCompleteInventory(t *testing.T)
 func planAccessFixture(t *testing.T) (postgres.SchemaMember, analyzer.Root) {
 	t.Helper()
 	member := atomicRegistrationMember()
-	member.Model.Tables[0].Columns = append(member.Model.Tables[0].Columns, declaration.Column{ID: "active", Type: declaration.TypeBool}, declaration.Column{ID: "score", Type: declaration.TypeFloat64}, declaration.Column{ID: "quota", Type: declaration.TypeUint64}, declaration.Column{ID: "note", Type: declaration.TypeString, Nullable: true})
+	member.Model.Tables[0].Columns = append(member.Model.Tables[0].Columns, declaration.Column{ID: "active", Type: declaration.TypeBool}, declaration.Column{ID: "score", Type: declaration.TypeFloat64}, declaration.Column{ID: "quota", Type: declaration.TypeUint64}, declaration.Column{ID: "identity", Type: declaration.TypeUUID}, declaration.Column{ID: "note", Type: declaration.TypeString, Nullable: true})
 	for _, extra := range []struct {
 		id, field string
 		kind      declaration.ScalarType
-	}{{"active", "Active", declaration.TypeBool}, {"score", "Score", declaration.TypeFloat64}, {"quota", "Quota", declaration.TypeUint64}} {
+	}{{"active", "Active", declaration.TypeBool}, {"score", "Score", declaration.TypeFloat64}, {"quota", "Quota", declaration.TypeUint64}, {"identity", "Identity", declaration.TypeUUID}} {
 		member.Model.Queries[0].Parameters = append(member.Model.Queries[0].Parameters, declaration.Parameter{ID: extra.id, Type: extra.kind})
 		member.Model.Queries[0].Assignments = append(member.Model.Queries[0].Assignments, declaration.Assignment{Column: extra.id, Value: declaration.Value{Set: true, Kind: extra.kind, Parameter: extra.id}})
 		member.Model.Queries[0].Returning = append(member.Model.Queries[0].Returning, declaration.Projection{Column: extra.id})
@@ -71,6 +71,10 @@ func planAccessFixture(t *testing.T) (postgres.SchemaMember, analyzer.Root) {
 	member.Model.Queries[1].Parameters = append(member.Model.Queries[1].Parameters, declaration.Parameter{ID: "quota", Type: declaration.TypeUint64})
 	member.Model.Queries[1].Assignments = append(member.Model.Queries[1].Assignments, declaration.Assignment{Column: "quota", Value: declaration.Value{Set: true, Kind: declaration.TypeUint64, Parameter: "quota"}})
 	member.Model.Plans[0].Statements[1].Bindings = append(member.Model.Plans[0].Statements[1].Bindings, declaration.PlanBinding{Parameter: "quota", FromStatement: "account", FromResult: "quota"})
+	member.Model.Tables[1].Columns = append(member.Model.Tables[1].Columns, declaration.Column{ID: "identity", Type: declaration.TypeUUID})
+	member.Model.Queries[1].Parameters = append(member.Model.Queries[1].Parameters, declaration.Parameter{ID: "identity", Type: declaration.TypeUUID})
+	member.Model.Queries[1].Assignments = append(member.Model.Queries[1].Assignments, declaration.Assignment{Column: "identity", Value: declaration.Value{Set: true, Kind: declaration.TypeUUID, Parameter: "identity"}})
+	member.Model.Plans[0].Statements[1].Bindings = append(member.Model.Plans[0].Statements[1].Bindings, declaration.PlanBinding{Parameter: "identity", FromStatement: "account", FromResult: "identity"})
 	member.Model.Queries[0].Returning = append(member.Model.Queries[0].Returning, declaration.Projection{Column: "note"})
 	member.Model.Queries[0].Results = append(member.Model.Queries[0].Results, declaration.ResultField{ID: "note", Source: "note", Type: declaration.TypeString, Nullable: true})
 	member.Model.Queries[1].Returning = append(member.Model.Queries[1].Returning, declaration.Projection{Column: "digest"})
