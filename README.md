@@ -130,6 +130,14 @@ The `postgres/compiler.CompileSchema` lowerer turns normalized models assigned t
 database Resource into deterministic PostgreSQL schema DDL, including scalar
 types, defaults, constraints, indexes, and same-Resource foreign keys; it
 rejects cross-Resource foreign keys before any backend operation.
+PostgreSQL table, column, constraint and index names, plus SELECT and RETURNING
+output aliases, are limited to 63 bytes. Compilation rejects longer physical
+names before returning artifacts; it never relies on PostgreSQL truncation.
+Logical query, result and migration IDs retain the declaration's 128-byte limit.
+Tables, explicit indexes and primary-key/unique-constraint backing indexes
+share a schema-wide relation namespace, so their names cannot collide.
+CHECK and foreign-key constraint names remain local to each table; indexes
+with the same name in different schemas are valid.
 Each foreign key must reference exactly the columns of a primary key, unique
 constraint, or unique index. Column order may differ from the target key;
 subsets, supersets, repeated target columns, and ordinary indexes do not qualify.
@@ -244,6 +252,9 @@ New create-table SQL emits its indexes before foreign keys, so a unique index
 can support a self-reference. Foreign-key target keys come from frozen snapshot
 tables or an explicit preceding create-index operation in the same migration;
 today's model and later operations cannot supply missing historical keys.
+Fresh migration lowering validates only the physical names emitted or referenced
+by its operations, and rejects duplicate relations emitted within that artifact.
+Unused snapshot names and target-key evidence IDs are not emitted SQL names.
 Retained migration SQL and its original compiler identity remain unchanged.
 Snapshot tables, namespaces, imported references, and operation fields are
 validated and included in the immutable logical migration digest.

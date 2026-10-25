@@ -84,8 +84,12 @@ func CompileSchema(members []SchemaMember) (SchemaArtifact, error) {
 		fmt.Fprintf(&sql, "CREATE SCHEMA IF NOT EXISTS %s;\n", quoteIdentifier(member.Model.Namespace))
 	}
 	sql.WriteByte('\n')
+	relations := make(relationNames)
 	for _, member := range normalized {
 		for _, table := range member.Model.Tables {
+			if err := relations.addTable(member, table); err != nil {
+				return SchemaArtifact{}, err
+			}
 			if err := writeTable(&sql, member, table); err != nil {
 				return SchemaArtifact{}, err
 			}
@@ -94,7 +98,9 @@ func CompileSchema(members []SchemaMember) (SchemaArtifact, error) {
 	for _, member := range normalized {
 		for _, table := range member.Model.Tables {
 			for _, index := range table.Indexes {
-				writeIndex(&sql, member, table, index)
+				if err := writeIndex(&sql, member, table, index); err != nil {
+					return SchemaArtifact{}, err
+				}
 			}
 		}
 	}
@@ -115,6 +121,9 @@ func CompileSchema(members []SchemaMember) (SchemaArtifact, error) {
 }
 
 func writeTable(sql *strings.Builder, member SchemaMember, table declaration.Table) error {
+	if err := validateTableIdentifiers(table); err != nil {
+		return err
+	}
 	items := make([]string, 0, len(table.Columns)+len(table.Constraints))
 	for _, column := range table.Columns {
 		columnType, err := postgresType(column.Type)
@@ -160,6 +169,9 @@ func writeTable(sql *strings.Builder, member SchemaMember, table declaration.Tab
 }
 
 func checkConstraintSQL(table declaration.Table, constraint declaration.Constraint) (string, error) {
+	if err := validateIdentifier(constraint.ID); err != nil {
+		return "", fmt.Errorf("%w: CHECK: %v", ErrSchemaCompilation, err)
+	}
 	base := declaration.Ref{Symbol: table.ID}
 	expression, err := predicateSQL(constraint.Check, base, map[declaration.Ref]joinedTable{base: {table: table}}, nil)
 	if err != nil {
@@ -176,7 +188,13 @@ func writeForeignKey(sql *strings.Builder, member SchemaMember, table declaratio
 	if len(constraint.Columns) != len(constraint.ReferencedCols) {
 		return fmt.Errorf("%w: foreign key %s column count", ErrSchemaCompilation, constraint.ID)
 	}
+	if err := validateIdentifier(constraint.ID); err != nil {
+		return fmt.Errorf("%w: foreign key: %v", ErrSchemaCompilation, err)
+	}
 	for i, column := range constraint.ReferencedCols {
+		if err := validateIdentifier(column); err != nil {
+			return fmt.Errorf("%w: foreign key %s: %v", ErrSchemaCompilation, constraint.ID, err)
+		}
 		right, exists := columnByID(targetTable, column)
 		if !exists {
 			return fmt.Errorf("%w: foreign key %s target column %s", ErrSchemaCompilation, constraint.ID, column)
@@ -238,18 +256,27 @@ func resolveSchemaTable(member SchemaMember, ref declaration.Ref, byID map[strin
 	}
 	for _, candidate := range targetMember.Model.Tables {
 		if candidate.ID == ref.Symbol {
+			if err := validateIdentifier(candidate.ID); err != nil {
+				return SchemaMember{}, declaration.Table{}, err
+			}
 			return targetMember, candidate, nil
 		}
 	}
 	return SchemaMember{}, declaration.Table{}, fmt.Errorf("target table %s is not present", ref.Symbol)
 }
 
-func writeIndex(sql *strings.Builder, member SchemaMember, table declaration.Table, index declaration.Index) {
+func writeIndex(sql *strings.Builder, member SchemaMember, table declaration.Table, index declaration.Index) error {
+	for _, name := range append([]string{index.ID}, index.Columns...) {
+		if err := validateIdentifier(name); err != nil {
+			return fmt.Errorf("%w: index %s: %v", ErrSchemaCompilation, index.ID, err)
+		}
+	}
 	unique := ""
 	if index.Unique {
 		unique = " UNIQUE"
 	}
 	fmt.Fprintf(sql, "CREATE%s INDEX %s ON %s.%s (%s);\n", unique, quoteIdentifier(index.ID), quoteIdentifier(member.Model.Namespace), quoteIdentifier(table.ID), quoteIdentifiers(index.Columns))
+	return nil
 }
 
 func hasColumn(table declaration.Table, wanted string) bool {

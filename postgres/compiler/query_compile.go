@@ -61,6 +61,7 @@ func normalizeQueryMembers(members []SchemaMember) ([]SchemaMember, map[string]S
 	normalized := make([]SchemaMember, len(members))
 	byID := make(map[string]SchemaMember, len(members))
 	namespaces := make(map[string]string, len(members))
+	relations := make(relationNames)
 	for index, member := range members {
 		if strings.TrimSpace(member.MemberID) == "" || strings.TrimSpace(member.Resource) == "" {
 			return nil, nil, fmt.Errorf("%w: member %d identity or Resource", ErrQueryCompilation, index)
@@ -80,6 +81,14 @@ func normalizeQueryMembers(members []SchemaMember) ([]SchemaMember, map[string]S
 			return nil, nil, fmt.Errorf("%w: namespace %s used by %s and %s", ErrQueryCompilation, model.Namespace, previous, member.MemberID)
 		}
 		member.Model = model
+		for _, table := range model.Tables {
+			if err := validateTableIdentifiers(table); err != nil {
+				return nil, nil, fmt.Errorf("%w: member %s: %v", ErrQueryCompilation, member.MemberID, err)
+			}
+			if err := relations.addTable(member, table); err != nil {
+				return nil, nil, fmt.Errorf("%w: member %s: %v", ErrQueryCompilation, member.MemberID, err)
+			}
+		}
 		normalized[index] = member
 		byID[member.MemberID] = member
 		namespaces[model.Namespace] = member.MemberID
@@ -99,6 +108,11 @@ type queryParameter struct {
 }
 
 func compileQuery(owner, tableMember SchemaMember, table declaration.Table, query declaration.Query, byID map[string]SchemaMember) (string, error) {
+	for _, projection := range append(append([]declaration.Projection(nil), query.Projection...), query.Returning...) {
+		if err := validateIdentifier(projection.Alias); err != nil {
+			return "", err
+		}
+	}
 	if err := validateQueryResults(owner, tableMember, table, query, byID); err != nil {
 		return "", err
 	}
@@ -755,6 +769,9 @@ func predicateColumnSet(ref declaration.ColumnRef) bool {
 }
 
 func resolvePredicateColumn(ref declaration.ColumnRef, base declaration.Ref, aliases map[declaration.Ref]joinedTable) (joinedTable, declaration.Column, error) {
+	if err := validateIdentifier(ref.Column); err != nil {
+		return joinedTable{}, declaration.Column{}, err
+	}
 	if ref.Table.Member == "" && ref.Table.Symbol == "" {
 		ref.Table = base
 	}

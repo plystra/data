@@ -187,6 +187,7 @@ func migrationSnapshot(member SchemaMember, item declaration.Migration, byID map
 
 func compileMigrationSQL(member SchemaMember, item declaration.Migration, byID map[string]SchemaMember) (string, error) {
 	var sql strings.Builder
+	relations := make(relationNames)
 	fmt.Fprintf(&sql, "-- plystra.data.postgres-migration/v1 %s#%s\n", member.MemberID, item.ID)
 	for _, operation := range item.Operations {
 		switch operation.Kind {
@@ -195,12 +196,17 @@ func compileMigrationSQL(member SchemaMember, item declaration.Migration, byID m
 			if err != nil {
 				return "", fmt.Errorf("%w: migration %s create table: %v", ErrSchemaCompilation, item.ID, err)
 			}
+			if err := relations.addTable(targetMember, table); err != nil {
+				return "", err
+			}
 			fmt.Fprintf(&sql, "CREATE SCHEMA IF NOT EXISTS %s;\n", quoteIdentifier(targetMember.Model.Namespace))
 			if err := writeTable(&sql, targetMember, table); err != nil {
 				return "", err
 			}
 			for _, index := range table.Indexes {
-				writeIndex(&sql, targetMember, table, index)
+				if err := writeIndex(&sql, targetMember, table, index); err != nil {
+					return "", err
+				}
 			}
 			for _, constraint := range table.Constraints {
 				if constraint.Kind == declaration.ConstraintForeignKey {
@@ -227,7 +233,15 @@ func compileMigrationSQL(member SchemaMember, item declaration.Migration, byID m
 			if err := validateIndexColumns(table, operation.Index); err != nil {
 				return "", fmt.Errorf("%w: migration %s create index: %v", ErrSchemaCompilation, item.ID, err)
 			}
-			writeIndex(&sql, targetMember, table, operation.Index)
+			if operation.Index.ID == table.ID {
+				return "", fmt.Errorf("%w: index %s conflicts with its table", ErrSchemaCompilation, operation.Index.ID)
+			}
+			if err := relations.add(targetMember.Model.Namespace, operation.Index.ID, "index "+table.ID+"."+operation.Index.ID); err != nil {
+				return "", err
+			}
+			if err := writeIndex(&sql, targetMember, table, operation.Index); err != nil {
+				return "", err
+			}
 			// Only preceding index operations can supply a later FK's target key.
 			// Copy the table slices so the immutable snapshot stays unchanged.
 			table.Indexes = append(slices.Clone(table.Indexes), operation.Index)
@@ -259,6 +273,9 @@ func compileMigrationSQL(member SchemaMember, item declaration.Migration, byID m
 }
 
 func columnDefinition(column declaration.Column) (string, error) {
+	if err := validateIdentifier(column.ID); err != nil {
+		return "", err
+	}
 	columnType, err := postgresType(column.Type)
 	if err != nil {
 		return "", err

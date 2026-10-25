@@ -1,0 +1,102 @@
+{
+  "SourceCommit": "7dc3826e71daa1e699da2caa6c361914f898d4dc",
+  "Member": {
+    "MemberID": "names.records/v1",
+    "Resource": "database.primary",
+    "Model": {
+      "namespace": "names",
+      "tables": [
+        {
+          "id": "records",
+          "columns": [
+            {
+              "id": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+              "type": "int64",
+              "default": {
+                "kind": "",
+                "set": false
+              }
+            }
+          ]
+        }
+      ],
+      "migrations": [
+        {
+          "id": "initial",
+          "version": 1,
+          "snapshot": [
+            {
+              "namespace": "names",
+              "tables": [
+                {
+                  "id": "records",
+                  "columns": [
+                    {
+                      "id": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+                      "type": "int64",
+                      "default": {
+                        "kind": "",
+                        "set": false
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "operations": [
+            {
+              "kind": "create-table",
+              "table": {
+                "symbol": "records"
+              },
+              "column": {
+                "id": "",
+                "type": "",
+                "default": {
+                  "kind": "",
+                  "set": false
+                }
+              },
+              "index": {
+                "id": "",
+                "columns": null
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "History": {
+    "artifacts": [
+      {
+        "definition": {
+          "identity": {
+            "member": "names.records/v1",
+            "name": "initial"
+          },
+          "version": 1,
+          "logical_digest": "sha256:33cf4abc1775bc92c713f19591a143bde2fc7744f22994192d28a8f52429fa89",
+          "artifact_digest": "sha256:21b3eee3e92d685439517731dec99a4e86a39b43c4f195760c50954c9aab3dbf",
+          "compiler": "data@7dc3826e71daa1e699da2caa6c361914f898d4dc",
+          "backend": "postgres/v1"
+        },
+        "sql": "-- plystra.data.postgres-migration/v1 names.records/v1#initial\nCREATE SCHEMA IF NOT EXISTS \"names\";\nCREATE TABLE \"names\".\"records\" (\n    \"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\" BIGINT NOT NULL\n);\n\n"
+      }
+    ],
+    "applied": [
+      {
+        "identity": {
+          "member": "names.records/v1",
+          "name": "initial"
+        },
+        "version": 1,
+        "logical_digest": "sha256:33cf4abc1775bc92c713f19591a143bde2fc7744f22994192d28a8f52429fa89",
+        "artifact_digest": "sha256:21b3eee3e92d685439517731dec99a4e86a39b43c4f195760c50954c9aab3dbf",
+        "compiler": "data@7dc3826e71daa1e699da2caa6c361914f898d4dc",
+        "backend": "postgres/v1"
+      }
+    ]
+  }
+}
