@@ -52,7 +52,14 @@ rows. Without `RETURNING`, a directly callable mutation declares
 `Cardinality: none` and has the exact method shape
 `Method(context.Context, Request) (uint64, error)`; the `uint64` is the
 affected-row count, and there is no typed row mapping. The initial validated
-access scalar subset is `bool`, `[]byte`, `float64`, `int64`, and `string`.
+access scalar subset is `bool`, `[]byte`, `float64`, `int64`, `uint64`, and
+`string`. PostgreSQL stores `uint64` as `NUMERIC(20,0)` and preserves its full
+range from zero through 18446744073709551615 without floating-point conversion.
+Nullable uint64 results use `*uint64`. Generated requests, rows, and atomic-plan
+result bindings use the same codec. Negative, fractional, non-finite, or
+out-of-range numeric results fail decoding and roll back the transaction
+without publishing partial results. UUID and timestamp access codecs remain
+unsupported.
 Every parameter of a directly callable query must be used by an assignment,
 predicate, or grouped `HAVING` expression; unused request fields fail analysis.
 Callable atomic plans accept 1-64 ordered local SELECT, INSERT, UPDATE, or
@@ -225,7 +232,7 @@ PostgreSQL placeholder order; bindings become named input references or typed
 references to an earlier result's projected column, including `RETURNING`
 aliases. Mutations preserve their affected-row intervals independently of row
 cardinality. SELECT and RETURNING results retain width, scalar kind and
-nullability for validation inside the transaction. The five access scalars are
+nullability for validation inside the transaction. The six access scalars are
 supported; imported query references and other scalar codecs are rejected.
 The artifact digest binds the complete normalized declaration and runtime
 template, including request fields, output mappings, bindings and assertions.

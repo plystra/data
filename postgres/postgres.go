@@ -5,12 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	db "github.com/plystra/data/database"
 	"github.com/plystra/kernel/configuration"
@@ -316,6 +318,8 @@ func driverArguments(arguments []db.Argument) []any {
 			values[index] = argument.String
 		case db.ValueInt64:
 			values[index] = argument.Int64
+		case db.ValueUint64:
+			values[index] = argument.Uint64
 		case db.ValueFloat64:
 			values[index] = argument.Float64
 		case db.ValueBool:
@@ -346,6 +350,21 @@ func resultValue(value any) (db.Value, error) {
 		return db.Float64Argument(typed), nil
 	case bool:
 		return db.BoolArgument(typed), nil
+	case pgtype.Numeric:
+		if !typed.Valid {
+			return db.NullArgument(), nil
+		}
+		if !typed.NaN && typed.InfinityModifier == pgtype.Finite && typed.Int != nil {
+			// Use pgx's exact decimal rendering: scale-zero NUMERIC values may
+			// have a positive exponent after its trailing-zero reduction.
+			encoded, err := typed.Value()
+			if text, ok := encoded.(string); err == nil && ok {
+				if value, err := strconv.ParseUint(text, 10, 64); err == nil {
+					return db.Uint64Argument(value), nil
+				}
+			}
+		}
+		return db.Value{}, fmt.Errorf("%w: unsupported unsigned numeric result", db.ErrBackend)
 	default:
 		return db.Value{}, fmt.Errorf("%w: unsupported result value", db.ErrBackend)
 	}

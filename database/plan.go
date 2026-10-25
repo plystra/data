@@ -41,6 +41,7 @@ const (
 	ValueNull    ValueKind = "null"
 	ValueString  ValueKind = "string"
 	ValueInt64   ValueKind = "int64"
+	ValueUint64  ValueKind = "uint64"
 	ValueFloat64 ValueKind = "float64"
 	ValueBool    ValueKind = "bool"
 	ValueBytes   ValueKind = "bytes"
@@ -51,6 +52,7 @@ type Argument struct {
 	Kind    ValueKind
 	String  string
 	Int64   int64
+	Uint64  uint64 `json:",omitempty"`
 	Float64 float64
 	Bool    bool
 	Bytes   []byte
@@ -75,6 +77,7 @@ type InputReference struct {
 
 func StringArgument(value string) Argument   { return Argument{Kind: ValueString, String: value} }
 func Int64Argument(value int64) Argument     { return Argument{Kind: ValueInt64, Int64: value} }
+func Uint64Argument(value uint64) Argument   { return Argument{Kind: ValueUint64, Uint64: value} }
 func Float64Argument(value float64) Argument { return Argument{Kind: ValueFloat64, Float64: value} }
 func BoolArgument(value bool) Argument       { return Argument{Kind: ValueBool, Bool: value} }
 func BytesArgument(value []byte) Argument {
@@ -195,7 +198,7 @@ func (p Plan) Validate() error {
 }
 
 func emptyPayload(argument Argument) bool {
-	return argument.String == "" && argument.Int64 == 0 && argument.Float64 == 0 && !argument.Bool && argument.Bytes == nil
+	return argument.String == "" && argument.Int64 == 0 && argument.Uint64 == 0 && argument.Float64 == 0 && !argument.Bool && argument.Bytes == nil
 }
 
 func validLiteral(argument Argument) bool {
@@ -207,6 +210,8 @@ func validLiteral(argument Argument) bool {
 		argument.String = ""
 	case ValueInt64:
 		argument.Int64 = 0
+	case ValueUint64:
+		argument.Uint64 = 0
 	case ValueFloat64:
 		argument.Float64 = 0
 	case ValueBool:
@@ -273,7 +278,7 @@ func validateResultReference(argument Argument, previous map[string]Statement) e
 
 func validValueKind(value ValueKind) bool {
 	switch value {
-	case ValueString, ValueInt64, ValueFloat64, ValueBool, ValueBytes:
+	case ValueString, ValueInt64, ValueUint64, ValueFloat64, ValueBool, ValueBytes:
 		return true
 	default:
 		return false

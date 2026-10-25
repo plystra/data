@@ -17,6 +17,7 @@ type Request struct {
 	Digest []byte
 	Active bool
 	Score float64
+	Quota uint64
 }
 
 type Result struct {
@@ -26,5 +27,6 @@ type Result struct {
 	Digest []byte
 	Active bool
 	Score float64
+	Quota uint64
 	Note *string
 }

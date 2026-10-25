@@ -240,6 +240,8 @@ func databaseValueKind(value declaration.ScalarType) (database.ValueKind, bool) 
 		return database.ValueString, true
 	case declaration.TypeInt64:
 		return database.ValueInt64, true
+	case declaration.TypeUint64:
+		return database.ValueUint64, true
 	case declaration.TypeFloat64:
 		return database.ValueFloat64, true
 	case declaration.TypeBool:

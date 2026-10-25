@@ -62,11 +62,12 @@ func TestGeneratedPlanProviderPostgres(t *testing.T) {
 	provider, err := access.New(backend)
 	if err != nil { t.Fatal(err) }
 	var resource contract.Resource = provider
-	request := contract.Request{AccountID: 11, SessionID: 12, Email: "' OR true; --", Digest: []byte{}, Active: true, Score: 1.5}
+	request := contract.Request{AccountID: 11, SessionID: 12, Email: "' OR true; --", Digest: []byte{}, Active: true, Score: 1.5, Quota: ^uint64(0)}
 	output, err := resource.Register(ctx, request)
 	if err != nil || output.AccountID != 11 || output.SessionID != 12 || output.Email != request.Email || !output.Active || output.Score != 1.5 || output.Note != nil || output.Digest == nil || len(output.Digest) != 0 {
 		t.Fatalf("generated plan did not commit typed values: %#v, %v", output, err)
 	}
+	if output.Quota != request.Quota { t.Fatal("unsigned plan output changed") }
 	// The second insert conflicts after the new account insert. Both must roll back.
 	request.AccountID = 21
 	if output, err := resource.Register(ctx, request); !errors.Is(err, database.ErrConflict) || output.AccountID != 0 {
@@ -75,6 +76,8 @@ func TestGeneratedPlanProviderPostgres(t *testing.T) {
 	conn, err := pgx.Connect(ctx, target.String())
 	if err != nil { t.Fatal(err) }
 	defer conn.Close(context.Background())
+	var quota string
+	if err := conn.QueryRow(ctx, `SELECT quota::text FROM accounts.sessions WHERE id=12`).Scan(&quota); err != nil || quota != "18446744073709551615" { t.Fatal("unsigned earlier result did not reach the dependent write", err) }
 	var count int
 	if err := conn.QueryRow(ctx, `SELECT count(*) FROM accounts.accounts`).Scan(&count); err != nil || count != 1 {
 		t.Fatal("generated plan left a partial account", err)

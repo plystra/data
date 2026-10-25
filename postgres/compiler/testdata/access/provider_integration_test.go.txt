@@ -87,7 +87,7 @@ func TestGeneratedProviderPostgres(t *testing.T) {
 	if _, err := backend.Exec(ctx, database.Plan{Statements: []database.Statement{{ID: "schema", SQL: schema, Affected: database.AtLeastAffectedRows(0)}}}); err != nil {
 		t.Fatal(err)
 	}
-	insert := database.Statement{ID: "insert", SQL: `INSERT INTO accounts.users (id, text, active, token, score, "optional-id", "optional-text", "optional-active", "optional-token", "optional-score") VALUES ($1,$2,$3,$4,$5,$1,$2,$3,$4,$5)`, Affected: database.ExactAffectedRows(1), Args: []database.Argument{database.Int64Argument(7), database.StringArgument("text"), database.BoolArgument(true), database.BytesArgument(nil), database.Float64Argument(1.5)}}
+	insert := database.Statement{ID: "insert", SQL: `INSERT INTO accounts.users (id, text, active, token, score, quota, "optional-id", "optional-text", "optional-active", "optional-token", "optional-score", "optional-quota") VALUES ($1,$2,$3,$4,$5,$6,$1,$2,$3,$4,$5,$6)`, Affected: database.ExactAffectedRows(1), Args: []database.Argument{database.Int64Argument(7), database.StringArgument("text"), database.BoolArgument(true), database.BytesArgument(nil), database.Float64Argument(1.5), database.Uint64Argument(^uint64(0))}}
 	insert.Args[3] = database.Argument{Kind: database.ValueBytes}
 	if _, err := backend.Exec(ctx, database.Plan{Statements: []database.Statement{insert}}); err != nil {
 		t.Fatal(err)
@@ -97,11 +97,20 @@ func TestGeneratedProviderPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	var resource contract.Resource = provider
-	request := contract.Request{Key: 7, Text: "text", Active: true, Score: 1.5}
+	request := contract.Request{Key: 7, Text: "text", Active: true, Score: 1.5, Quota: ^uint64(0)}
 	row, err := resource.Get(ctx, request)
 	if err != nil || row.Key != 7 || row.Text != "text" || !row.Active || row.Score != 1.5 || row.Token == nil || len(row.Token) != 0 || row.OptionalKey == nil || *row.OptionalKey != 7 || row.OptionalToken == nil || *row.OptionalToken == nil || len(*row.OptionalToken) != 0 {
 		t.Fatalf("real PostgreSQL codecs = %#v, %v", row, err)
 	}
+	for _, quota := range []uint64{0, 10000, 9007199254740993, 1 << 63, ^uint64(0)} {
+		update := database.Statement{ID: "quota", SQL: `UPDATE accounts.users SET quota=$1, "optional-quota"=$1`, Args: []database.Argument{database.Uint64Argument(quota)}, Affected: database.ExactAffectedRows(1)}
+		if _, err := backend.Exec(ctx, database.Plan{Statements: []database.Statement{update}}); err != nil { t.Fatal(err) }
+		request.Quota = quota
+		row, err := resource.Get(ctx, request)
+		if err != nil || row.Quota != quota || row.OptionalQuota == nil || *row.OptionalQuota != quota { t.Fatal("unsigned PostgreSQL value or presence changed", err) }
+	}
+	if _, err := backend.Exec(ctx, database.Plan{Statements: []database.Statement{{ID: "null-quota", SQL: `UPDATE accounts.users SET "optional-quota"=NULL`, Affected: database.ExactAffectedRows(1)}}}); err != nil { t.Fatal(err) }
+	if row, err := resource.Get(ctx, request); err != nil || row.OptionalQuota != nil { t.Fatal("unsigned SQL NULL lost presence", err) }
 	if row, err := resource.Find(ctx, request); err != nil || row == nil {
 		t.Fatalf("optional = %#v, %v", row, err)
 	}

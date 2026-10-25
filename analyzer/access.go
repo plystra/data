@@ -222,6 +222,8 @@ func scalarGoType(kind declaration.ScalarType) (types.Type, bool) {
 		return types.Typ[types.Float64], true
 	case declaration.TypeInt64:
 		return types.Typ[types.Int64], true
+	case declaration.TypeUint64:
+		return types.Typ[types.Uint64], true
 	case declaration.TypeString:
 		return types.Typ[types.String], true
 	default:
