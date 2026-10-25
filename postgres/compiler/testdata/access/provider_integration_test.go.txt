@@ -87,7 +87,8 @@ func TestGeneratedProviderPostgres(t *testing.T) {
 	if _, err := backend.Exec(ctx, database.Plan{Statements: []database.Statement{{ID: "schema", SQL: schema, Affected: database.AtLeastAffectedRows(0)}}}); err != nil {
 		t.Fatal(err)
 	}
-	insert := database.Statement{ID: "insert", SQL: `INSERT INTO accounts.users (id, text, active, token, score, quota, identity, "optional-id", "optional-text", "optional-active", "optional-token", "optional-score", "optional-quota", "optional-identity") VALUES ($1,$2,$3,$4,$5,$6,$7,$1,$2,$3,$4,$5,$6,$7)`, Affected: database.ExactAffectedRows(1), Args: []database.Argument{database.Int64Argument(7), database.StringArgument("text"), database.BoolArgument(true), database.BytesArgument(nil), database.Float64Argument(1.5), database.Uint64Argument(^uint64(0)), database.UUIDArgument([16]byte{0: 1, 15: 255})}}
+	stamp := time.Date(2026, 10, 25, 23, 0, 0, 123456789, time.FixedZone("UTC+9", 9*60*60))
+	insert := database.Statement{ID: "insert", SQL: `INSERT INTO accounts.users (id, text, active, token, score, quota, identity, occurred, "optional-id", "optional-text", "optional-active", "optional-token", "optional-score", "optional-quota", "optional-identity", "optional-occurred") VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$1,$2,$3,$4,$5,$6,$7,$8)`, Affected: database.ExactAffectedRows(1), Args: []database.Argument{database.Int64Argument(7), database.StringArgument("text"), database.BoolArgument(true), database.BytesArgument(nil), database.Float64Argument(1.5), database.Uint64Argument(^uint64(0)), database.UUIDArgument([16]byte{0: 1, 15: 255}), database.TimestampArgument(stamp)}}
 	insert.Args[3] = database.Argument{Kind: database.ValueBytes}
 	if _, err := backend.Exec(ctx, database.Plan{Statements: []database.Statement{insert}}); err != nil {
 		t.Fatal(err)
@@ -97,7 +98,7 @@ func TestGeneratedProviderPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	var resource contract.Resource = provider
-	request := contract.Request{Key: 7, Text: "text", Active: true, Score: 1.5, Quota: ^uint64(0), Identity: [16]byte{0: 1, 15: 255}}
+	request := contract.Request{Key: 7, Text: "text", Active: true, Score: 1.5, Quota: ^uint64(0), Identity: [16]byte{0: 1, 15: 255}, Occurred: stamp}
 	row, err := resource.Get(ctx, request)
 	if err != nil || row.Key != 7 || row.Text != "text" || !row.Active || row.Score != 1.5 || row.Token == nil || len(row.Token) != 0 || row.OptionalKey == nil || *row.OptionalKey != 7 || row.OptionalToken == nil || *row.OptionalToken == nil || len(*row.OptionalToken) != 0 {
 		t.Fatalf("real PostgreSQL codecs = %#v, %v", row, err)
@@ -120,6 +121,16 @@ func TestGeneratedProviderPostgres(t *testing.T) {
 	}
 	if _, err := backend.Exec(ctx, database.Plan{Statements: []database.Statement{{ID: "null-identity", SQL: `UPDATE accounts.users SET "optional-identity"=NULL`, Affected: database.ExactAffectedRows(1)}}}); err != nil { t.Fatal(err) }
 	if row, err := resource.Get(ctx, request); err != nil || row.OptionalIdentity != nil { t.Fatal("UUID SQL NULL lost presence", err) }
+	for _, occurred := range []time.Time{{}, time.Unix(-1, 123456789), stamp} {
+		update := database.Statement{ID: "occurred", SQL: `UPDATE accounts.users SET occurred=$1, "optional-occurred"=$1`, Args: []database.Argument{database.TimestampArgument(occurred)}, Affected: database.ExactAffectedRows(1)}
+		if _, err := backend.Exec(ctx, database.Plan{Statements: []database.Statement{update}}); err != nil { t.Fatal(err) }
+		request.Occurred = occurred
+		row, err := resource.Get(ctx, request)
+		want := occurred.Truncate(time.Microsecond)
+		if err != nil || !row.Occurred.Equal(want) || row.Occurred.Location() != time.UTC || row.OptionalOccurred == nil || !row.OptionalOccurred.Equal(want) { t.Fatal("PostgreSQL timestamp instant or presence changed", err) }
+	}
+	if _, err := backend.Exec(ctx, database.Plan{Statements: []database.Statement{{ID: "null-occurred", SQL: `UPDATE accounts.users SET "optional-occurred"=NULL`, Affected: database.ExactAffectedRows(1)}}}); err != nil { t.Fatal(err) }
+	if row, err := resource.Get(ctx, request); err != nil || row.OptionalOccurred != nil { t.Fatal("timestamp SQL NULL lost presence", err) }
 	if row, err := resource.Find(ctx, request); err != nil || row == nil {
 		t.Fatalf("optional = %#v, %v", row, err)
 	}

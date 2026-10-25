@@ -19,7 +19,7 @@ func TestCompilerCommandEmitsDirectMutationProviders(t *testing.T) {
 	for _, scalar := range []struct {
 		kind     declaration.ScalarType
 		argument string
-	}{{declaration.TypeInt64, "Int64Argument"}, {declaration.TypeUint64, "Uint64Argument"}, {declaration.TypeUUID, "UUIDArgument"}} {
+	}{{declaration.TypeInt64, "Int64Argument"}, {declaration.TypeUint64, "Uint64Argument"}, {declaration.TypeUUID, "UUIDArgument"}, {declaration.TypeTimestamp, "TimestampArgument"}} {
 		t.Run(string(scalar.kind), func(t *testing.T) {
 			const contract = "example.com/accounts"
 			var queries []declaration.Query

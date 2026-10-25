@@ -244,6 +244,8 @@ func databaseValueKind(value declaration.ScalarType) (database.ValueKind, bool) 
 		return database.ValueUint64, true
 	case declaration.TypeUUID:
 		return database.ValueUUID, true
+	case declaration.TypeTimestamp:
+		return database.ValueTimestamp, true
 	case declaration.TypeFloat64:
 		return database.ValueFloat64, true
 	case declaration.TypeBool:

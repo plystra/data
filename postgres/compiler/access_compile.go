@@ -359,6 +359,8 @@ func accessValueField(kind declaration.ScalarType) string {
 		return "Uint64"
 	case declaration.TypeUUID:
 		return "UUID"
+	case declaration.TypeTimestamp:
+		return "Timestamp"
 	case declaration.TypeString:
 		return "String"
 	default:

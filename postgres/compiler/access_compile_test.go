@@ -121,14 +121,16 @@ func accessFixture(t *testing.T) (postgres.SchemaMember, analyzer.Root) {
 		{ID: "id", Type: declaration.TypeInt64}, {ID: "text", Type: declaration.TypeString}, {ID: "active", Type: declaration.TypeBool}, {ID: "token", Type: declaration.TypeBytes}, {ID: "score", Type: declaration.TypeFloat64},
 		{ID: "quota", Type: declaration.TypeUint64},
 		{ID: "identity", Type: declaration.TypeUUID},
+		{ID: "occurred", Type: declaration.TypeTimestamp},
 		{ID: "optional-id", Type: declaration.TypeInt64, Nullable: true}, {ID: "optional-text", Type: declaration.TypeString, Nullable: true}, {ID: "optional-active", Type: declaration.TypeBool, Nullable: true}, {ID: "optional-token", Type: declaration.TypeBytes, Nullable: true}, {ID: "optional-score", Type: declaration.TypeFloat64, Nullable: true},
 		{ID: "optional-quota", Type: declaration.TypeUint64, Nullable: true},
 		{ID: "optional-identity", Type: declaration.TypeUUID, Nullable: true},
+		{ID: "optional-occurred", Type: declaration.TypeTimestamp, Nullable: true},
 	}
-	fields := []string{"Key", "Text", "Active", "Token", "Score", "Quota", "Identity", "OptionalKey", "OptionalText", "OptionalActive", "OptionalToken", "OptionalScore", "OptionalQuota", "OptionalIdentity"}
+	fields := []string{"Key", "Text", "Active", "Token", "Score", "Quota", "Identity", "Occurred", "OptionalKey", "OptionalText", "OptionalActive", "OptionalToken", "OptionalScore", "OptionalQuota", "OptionalIdentity", "OptionalOccurred"}
 	query := declaration.Query{
 		Operation: declaration.OperationSelect, Table: declaration.Ref{Symbol: "users"},
-		Parameters: []declaration.Parameter{{ID: "z-key", GoField: "Key", Type: declaration.TypeInt64}, {ID: "a-text", GoField: "Text", Type: declaration.TypeString}, {ID: "b-active", GoField: "Active", Type: declaration.TypeBool}, {ID: "c-token", GoField: "Token", Type: declaration.TypeBytes}, {ID: "d-score", GoField: "Score", Type: declaration.TypeFloat64}, {ID: "e-quota", GoField: "Quota", Type: declaration.TypeUint64}, {ID: "f-identity", GoField: "Identity", Type: declaration.TypeUUID}},
+		Parameters: []declaration.Parameter{{ID: "z-key", GoField: "Key", Type: declaration.TypeInt64}, {ID: "a-text", GoField: "Text", Type: declaration.TypeString}, {ID: "b-active", GoField: "Active", Type: declaration.TypeBool}, {ID: "c-token", GoField: "Token", Type: declaration.TypeBytes}, {ID: "d-score", GoField: "Score", Type: declaration.TypeFloat64}, {ID: "e-quota", GoField: "Quota", Type: declaration.TypeUint64}, {ID: "f-identity", GoField: "Identity", Type: declaration.TypeUUID}, {ID: "g-occurred", GoField: "Occurred", Type: declaration.TypeTimestamp}},
 	}
 	query.Predicate = declaration.Predicate{Kind: declaration.PredicateAnd}
 	for index, parameter := range query.Parameters {

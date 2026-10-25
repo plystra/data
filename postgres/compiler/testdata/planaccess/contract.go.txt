@@ -1,6 +1,9 @@
 package contract
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 //plystra:resource accounts.access/v1
 type Resource interface {
@@ -19,6 +22,7 @@ type Request struct {
 	Score float64
 	Quota uint64
 	Identity [16]byte
+	Occurred time.Time
 }
 
 type Result struct {
@@ -30,5 +34,6 @@ type Result struct {
 	Score float64
 	Quota uint64
 	Identity [16]byte
+	Occurred time.Time
 	Note *string
 }

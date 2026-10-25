@@ -53,12 +53,20 @@ rows. Without `RETURNING`, a directly callable mutation declares
 `Method(context.Context, Request) (uint64, error)`; the `uint64` is the
 affected-row count, and there is no typed row mapping. The initial validated
 access scalar subset is `bool`, `[]byte`, `float64`, `int64`, `uint64`, `string`,
-and UUID as `[16]byte`. Nullable UUID results use `*[16]byte`; PostgreSQL's
+UUID as `[16]byte`, and timestamp as `time.Time`.
+Nullable timestamp results use `*time.Time`. The PostgreSQL `TIMESTAMPTZ`
+codec stores instants at microsecond precision: inputs discard sub-microsecond
+digits without rounding, and returned values use UTC. The original timezone
+and Go monotonic clock reading are not stored. Zero `time.Time` remains a
+finite present value distinct from SQL NULL. Queries and atomic-plan inputs,
+outputs, and earlier-result bindings share this codec. Infinite PostgreSQL
+timestamps fail decoding and roll back without publishing partial results.
+Nullable UUID results use `*[16]byte`; PostgreSQL's
 native `UUID` type preserves all 16 bytes, including the all-zero UUID as a
 present value distinct from SQL NULL. Generated query and atomic-plan
 arguments, results, and earlier-result bindings use this same binary shape
-without a UUID library dependency. UUID literal/default parsing and timestamp
-access codecs remain unsupported.
+without a UUID library dependency. UUID and timestamp literal/default parsing
+remain unsupported.
 PostgreSQL stores `uint64` as `NUMERIC(20,0)` and preserves its full
 range from zero through 18446744073709551615 without floating-point conversion.
 Nullable uint64 results use `*uint64`. Generated requests, rows, and atomic-plan
@@ -237,7 +245,7 @@ PostgreSQL placeholder order; bindings become named input references or typed
 references to an earlier result's projected column, including `RETURNING`
 aliases. Mutations preserve their affected-row intervals independently of row
 cardinality. SELECT and RETURNING results retain width, scalar kind and
-nullability for validation inside the transaction. The seven access scalars are
+nullability for validation inside the transaction. The eight access scalars are
 supported; imported query references and other scalar codecs are rejected.
 The artifact digest binds the complete normalized declaration and runtime
 template, including request fields, output mappings, bindings and assertions.

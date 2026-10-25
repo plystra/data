@@ -19,7 +19,7 @@ func TestCompilerCommandEmitsBoundAtomicPlanProvider(t *testing.T) {
 	for _, scalar := range []struct {
 		kind     declaration.ScalarType
 		argument string
-	}{{declaration.TypeInt64, "Int64Argument"}, {declaration.TypeUint64, "Uint64Argument"}, {declaration.TypeUUID, "UUIDArgument"}} {
+	}{{declaration.TypeInt64, "Int64Argument"}, {declaration.TypeUint64, "Uint64Argument"}, {declaration.TypeUUID, "UUIDArgument"}, {declaration.TypeTimestamp, "TimestampArgument"}} {
 		t.Run(string(scalar.kind), func(t *testing.T) {
 			model, err := (declaration.Member[struct{}]{Namespace: "accounts", Tables: []declaration.Table{{ID: "users", Columns: []declaration.Column{{ID: "id", Type: scalar.kind}}}}, Queries: []declaration.Query{{
 				ID: "create", Operation: declaration.OperationInsert, Table: declaration.Ref{Symbol: "users"}, Parameters: []declaration.Parameter{{ID: "id", Type: scalar.kind}},

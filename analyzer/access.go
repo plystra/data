@@ -182,14 +182,15 @@ func matchAccessFields(named *types.Named, expected map[string]accessField) erro
 		if !field.Exported() || field.Embedded() || !ok {
 			return fmt.Errorf("field %q has no explicit mapping", field.Name())
 		}
-		want, ok := scalarGoType(shape.kind)
-		if !ok {
-			return fmt.Errorf("field %q has unsupported scalar type", field.Name())
-		}
+		value := types.Unalias(field.Type())
 		if shape.nullable {
-			want = types.NewPointer(want)
+			pointer, ok := value.(*types.Pointer)
+			if !ok {
+				return fmt.Errorf("field %q type or nullability does not match declaration", field.Name())
+			}
+			value = pointer.Elem()
 		}
-		if !types.Identical(types.Unalias(field.Type()), want) {
+		if !matchesScalarGoType(value, shape.kind) {
 			return fmt.Errorf("field %q type or nullability does not match declaration", field.Name())
 		}
 	}
@@ -212,23 +213,28 @@ func isContextType(value types.Type) bool {
 	return ok && named.Obj().Pkg() != nil && named.Obj().Pkg().Path() == "context" && named.Obj().Name() == "Context"
 }
 
-func scalarGoType(kind declaration.ScalarType) (types.Type, bool) {
+func matchesScalarGoType(value types.Type, kind declaration.ScalarType) bool {
+	var want types.Type
 	switch kind {
 	case declaration.TypeBool:
-		return types.Typ[types.Bool], true
+		want = types.Typ[types.Bool]
 	case declaration.TypeBytes:
-		return types.NewSlice(types.Typ[types.Uint8]), true
+		want = types.NewSlice(types.Typ[types.Uint8])
 	case declaration.TypeFloat64:
-		return types.Typ[types.Float64], true
+		want = types.Typ[types.Float64]
 	case declaration.TypeInt64:
-		return types.Typ[types.Int64], true
+		want = types.Typ[types.Int64]
 	case declaration.TypeUint64:
-		return types.Typ[types.Uint64], true
+		want = types.Typ[types.Uint64]
 	case declaration.TypeUUID:
-		return types.NewArray(types.Typ[types.Uint8], 16), true
+		want = types.NewArray(types.Typ[types.Uint8], 16)
+	case declaration.TypeTimestamp:
+		named, ok := types.Unalias(value).(*types.Named)
+		return ok && named.Obj().Pkg() != nil && named.Obj().Pkg().Path() == "time" && named.Obj().Name() == "Time"
 	case declaration.TypeString:
-		return types.Typ[types.String], true
+		want = types.Typ[types.String]
 	default:
-		return nil, false
+		return false
 	}
+	return types.Identical(types.Unalias(value), want)
 }

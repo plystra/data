@@ -3,6 +3,7 @@ package database
 import (
 	"fmt"
 	"strings"
+	"time"
 )
 
 const (
@@ -38,26 +39,28 @@ type AffectedRows struct {
 type ValueKind string
 
 const (
-	ValueNull    ValueKind = "null"
-	ValueString  ValueKind = "string"
-	ValueInt64   ValueKind = "int64"
-	ValueUint64  ValueKind = "uint64"
-	ValueUUID    ValueKind = "uuid"
-	ValueFloat64 ValueKind = "float64"
-	ValueBool    ValueKind = "bool"
-	ValueBytes   ValueKind = "bytes"
+	ValueNull      ValueKind = "null"
+	ValueString    ValueKind = "string"
+	ValueInt64     ValueKind = "int64"
+	ValueUint64    ValueKind = "uint64"
+	ValueUUID      ValueKind = "uuid"
+	ValueTimestamp ValueKind = "timestamp"
+	ValueFloat64   ValueKind = "float64"
+	ValueBool      ValueKind = "bool"
+	ValueBytes     ValueKind = "bytes"
 )
 
 // Argument is one typed parameter supplied to a generated statement.
 type Argument struct {
-	Kind    ValueKind
-	String  string
-	Int64   int64
-	Uint64  uint64   `json:",omitempty"`
-	UUID    [16]byte `json:",omitzero"`
-	Float64 float64
-	Bool    bool
-	Bytes   []byte
+	Kind      ValueKind
+	String    string
+	Int64     int64
+	Uint64    uint64    `json:",omitempty"`
+	UUID      [16]byte  `json:",omitzero"`
+	Timestamp time.Time `json:",omitzero"`
+	Float64   float64
+	Bool      bool
+	Bytes     []byte
 	// FromInput replaces the literal payload with one named bound plan input.
 	FromInput *InputReference `json:"from_input,omitempty"`
 	// FromResult replaces the literal payload with one earlier typed result.
@@ -77,10 +80,15 @@ type InputReference struct {
 	ID string
 }
 
-func StringArgument(value string) Argument   { return Argument{Kind: ValueString, String: value} }
-func Int64Argument(value int64) Argument     { return Argument{Kind: ValueInt64, Int64: value} }
-func Uint64Argument(value uint64) Argument   { return Argument{Kind: ValueUint64, Uint64: value} }
-func UUIDArgument(value [16]byte) Argument   { return Argument{Kind: ValueUUID, UUID: value} }
+func StringArgument(value string) Argument { return Argument{Kind: ValueString, String: value} }
+func Int64Argument(value int64) Argument   { return Argument{Kind: ValueInt64, Int64: value} }
+func Uint64Argument(value uint64) Argument { return Argument{Kind: ValueUint64, Uint64: value} }
+func UUIDArgument(value [16]byte) Argument { return Argument{Kind: ValueUUID, UUID: value} }
+
+// TimestampArgument uses UTC and PostgreSQL's microsecond precision.
+func TimestampArgument(value time.Time) Argument {
+	return Argument{Kind: ValueTimestamp, Timestamp: value.UTC().Truncate(time.Microsecond)}
+}
 func Float64Argument(value float64) Argument { return Argument{Kind: ValueFloat64, Float64: value} }
 func BoolArgument(value bool) Argument       { return Argument{Kind: ValueBool, Bool: value} }
 func BytesArgument(value []byte) Argument {
@@ -201,7 +209,7 @@ func (p Plan) Validate() error {
 }
 
 func emptyPayload(argument Argument) bool {
-	return argument.String == "" && argument.Int64 == 0 && argument.Uint64 == 0 && argument.UUID == [16]byte{} && argument.Float64 == 0 && !argument.Bool && argument.Bytes == nil
+	return argument.String == "" && argument.Int64 == 0 && argument.Uint64 == 0 && argument.UUID == [16]byte{} && argument.Timestamp.IsZero() && argument.Float64 == 0 && !argument.Bool && argument.Bytes == nil
 }
 
 func validLiteral(argument Argument) bool {
@@ -217,6 +225,8 @@ func validLiteral(argument Argument) bool {
 		argument.Uint64 = 0
 	case ValueUUID:
 		argument.UUID = [16]byte{}
+	case ValueTimestamp:
+		argument.Timestamp = time.Time{}
 	case ValueFloat64:
 		argument.Float64 = 0
 	case ValueBool:
@@ -283,7 +293,7 @@ func validateResultReference(argument Argument, previous map[string]Statement) e
 
 func validValueKind(value ValueKind) bool {
 	switch value {
-	case ValueString, ValueInt64, ValueUint64, ValueUUID, ValueFloat64, ValueBool, ValueBytes:
+	case ValueString, ValueInt64, ValueUint64, ValueUUID, ValueTimestamp, ValueFloat64, ValueBool, ValueBytes:
 		return true
 	default:
 		return false
