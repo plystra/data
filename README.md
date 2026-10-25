@@ -244,8 +244,8 @@ SERIALIZABLE transaction. A row-producing mutation may also carry its explicit
 affected-row assertion; both returned-row cardinality and the backend command
 count must pass before commit. Any downstream statement, decode, assertion or
 cancellation failure rolls back all prior effects and publishes no result.
-This runtime capability does not supply cross-member composition or Project
-installation.
+These runtime result references do not activate Data members or install Project
+artifacts; explicit member imports and compiler-owned composition are separate.
 Named request values can be bound with `database.InputArgument(kind, inputID)`
 and `Plan.Inputs`. Every supplied input must be a closed, non-null scalar of the
 expected kind and be referenced; missing, unused, nested, mixed-source or excess
@@ -415,6 +415,17 @@ inventories; the PostgreSQL Resource enforces result/assertion contracts before
 commit. Named generated-public-contract tests run normal/race, and disposable
 PostgreSQL tests exercise generated mutations, zero/multiple affected counts,
 RETURNING cardinality rollback, and plan commit and later-conflict rollback.
+An ordinary downstream integration member may explicitly import multiple visible
+members and declare its own queries against their tables, including typed joins.
+A callable atomic plan references those local queries; it does not call imported
+queries or plans. Every imported member requires explicit activation on the same
+named database Resource. Tables retain their upstream owners. Named public
+compiler/provider regressions cover two independent upstream members, a joined
+read, and a two-table plan whose final-statement conflict rolls back the earlier
+insert on real PostgreSQL. Missing imports, invisible members, inactive imports,
+cross-Resource assignments, and restricted access-type paths are rejected.
+An import grants no business authorization or implicit activation; downstream
+code remains responsible for its domain's permitted access and predicates.
 A Resource containing incomplete accepted method metadata rejects the whole
 emit result; generation never silently omits a method. Emit validates generated source
 against accepted intent even when a changed artifact, manifest, and response
@@ -432,7 +443,7 @@ Emit itself writes no application files. The Data-owned `generate` command
 provides first installation and read-only drift checks outside the generic Core
 CLI; updates and retained-history orchestration remain incomplete. This
 bounded provider subset does not complete AuthN/AuthZ persistence or their
-cross-member atomic integration plans.
+domain-specific security workflows.
 
 The independent `plystra-data inspect compiler --project DIR` command selects
 the exact `github.com/plystra/data` version from the Project's Go module graph

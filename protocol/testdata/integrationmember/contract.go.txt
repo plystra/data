@@ -1,0 +1,29 @@
+package contract
+
+import "context"
+
+//plystra:resource enrollment.access/v1
+type Resource interface {
+	Enroll(context.Context, EnrollRequest) (Enrollment, error)
+	Read(context.Context, ReadRequest) ([]Enrollment, error)
+	Account(context.Context, ReadRequest) (*Account, error)
+}
+
+type EnrollRequest struct {
+	AccountID int64
+	MemberID  int64
+	Name      string
+}
+
+type ReadRequest struct{ AccountID int64 }
+
+type Enrollment struct {
+	AccountID int64
+	MemberID  int64
+	Name      string
+}
+
+type Account struct {
+	ID   int64
+	Name string
+}
