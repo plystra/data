@@ -611,15 +611,18 @@ has its original identity at the requested path.
 
 Linux `renameat2` cannot atomically assert a source inode while renaming a name.
 A concurrent staging replacement or Project-root move can therefore publish
-output, potentially briefly visible, before the final checks detect it. Such a
-result is an explicit indeterminate installation, never success or a claimed rollback. The command
+output, potentially briefly visible, before the final checks detect it. A
+detected identity or tree inconsistency returns an explicit indeterminate
+installation, never success or a claimed rollback. The command
 preserves installed, staged, and moved evidence and reports the staging name
 for inspection before retrying; it does not remove or restore user directories.
 Package callers can identify this outcome with `ErrInstallationIndeterminate`;
 the public command exits with an error and performs no automatic retry.
-These checks observe consistency at verification time and do not prevent later
-changes by other filesystem writers. This is not an inode-conditional Linux
-commit or filesystem isolation guarantee.
+The identity, tree and root checks run sequentially rather than observing one
+atomic filesystem snapshot. Transient replacements or changes after an entry
+was checked can escape detection. These checks do not prevent later changes by
+other filesystem writers. This is not an inode-conditional Linux commit or
+filesystem isolation guarantee.
 
 `generate --check` performs the same fresh planning and input rechecks, then
 compares the whole existing tree without changing Project files. It rejects
@@ -627,8 +630,10 @@ every extra file or directory and never repairs drift. Both commands support
 JSON schema `plystra.data-generation/v1`, reporting `check`, `installed`, artifact
 count, input digest and output digest. Neither command executes application
 initialization or tests, alters Core selections/bindings, or contacts a database.
-Cancellation or failure before a native rename attempt removes only identifiable
-owned staging and publishes no partial output. An uncertain native outcome or
+Cancellation or failure before a native rename attempt checks staging ownership
+before cleanup and publishes no partial output. Cleanup deletes by name after
+that check; it requires a stable staging namespace and does not exclude a
+hostile replacement between verification and deletion. An uncertain native outcome or
 any failed post-rename identity/tree/root verification preserves evidence and
 reports an indeterminate installation. This includes cancellation that prevents
 post-commit verification; it never claims rollback. A hard process kill or power
