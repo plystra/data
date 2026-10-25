@@ -199,15 +199,15 @@ func compileMigrationSQL(member SchemaMember, item declaration.Migration, byID m
 			if err := writeTable(&sql, targetMember, table); err != nil {
 				return "", err
 			}
+			for _, index := range table.Indexes {
+				writeIndex(&sql, targetMember, table, index)
+			}
 			for _, constraint := range table.Constraints {
 				if constraint.Kind == declaration.ConstraintForeignKey {
 					if err := writeForeignKey(&sql, targetMember, table, constraint, byID); err != nil {
 						return "", err
 					}
 				}
-			}
-			for _, index := range table.Indexes {
-				writeIndex(&sql, targetMember, table, index)
 			}
 		case declaration.MigrationAddColumn:
 			targetMember, table, err := resolveSchemaTable(member, operation.Table, byID)
@@ -228,6 +228,19 @@ func compileMigrationSQL(member SchemaMember, item declaration.Migration, byID m
 				return "", fmt.Errorf("%w: migration %s create index: %v", ErrSchemaCompilation, item.ID, err)
 			}
 			writeIndex(&sql, targetMember, table, operation.Index)
+			// Only preceding index operations can supply a later FK's target key.
+			// Copy the table slices so the immutable snapshot stays unchanged.
+			table.Indexes = append(slices.Clone(table.Indexes), operation.Index)
+			targetMember.Model.Tables = slices.Clone(targetMember.Model.Tables)
+			for i := range targetMember.Model.Tables {
+				if targetMember.Model.Tables[i].ID == table.ID {
+					targetMember.Model.Tables[i] = table
+				}
+			}
+			byID[targetMember.MemberID] = targetMember
+			if targetMember.MemberID == member.MemberID {
+				member = targetMember
+			}
 		case declaration.MigrationAddConstraint:
 			targetMember, table, err := resolveSchemaTable(member, operation.Table, byID)
 			if err != nil {

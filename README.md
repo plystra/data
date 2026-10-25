@@ -130,6 +130,11 @@ The `postgres/compiler.CompileSchema` lowerer turns normalized models assigned t
 database Resource into deterministic PostgreSQL schema DDL, including scalar
 types, defaults, constraints, indexes, and same-Resource foreign keys; it
 rejects cross-Resource foreign keys before any backend operation.
+Each foreign key must reference exactly the columns of a primary key, unique
+constraint, or unique index. Column order may differ from the target key;
+subsets, supersets, repeated target columns, and ordinary indexes do not qualify.
+Schema DDL creates all tables and indexes before adding foreign keys, including
+keys backed by indexes in another active member.
 Table constraints also accept `Constraint{ID: "amount-positive", Kind:
 ConstraintCheck, Check: Predicate{Kind: PredicateGreater, Left:
 ColumnRef{Column: "amount"}, Value: Int64(0)}}`. CHECK reuses the existing typed
@@ -230,6 +235,11 @@ and namespace. A later column addition cannot change an earlier CREATE TABLE.
 Create-table includes the snapshot table's constraints and indexes; add-column
 uses a snapshot of the table before that addition; create-index validates its
 columns against that migration's snapshot. Operations execute in authored order.
+New create-table SQL emits its indexes before foreign keys, so a unique index
+can support a self-reference. Foreign-key target keys come from frozen snapshot
+tables or an explicit preceding create-index operation in the same migration;
+today's model and later operations cannot supply missing historical keys.
+Retained migration SQL and its original compiler identity remain unchanged.
 Snapshot tables, namespaces, imported references, and operation fields are
 validated and included in the immutable logical migration digest.
 

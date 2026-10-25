@@ -36,8 +36,8 @@ type SchemaArtifact struct {
 }
 
 // CompileSchema lowers normalized relational schema intent into PostgreSQL
-// DDL. Tables are created before foreign keys so valid cyclic table references
-// can be represented without relying on input order.
+// DDL. Tables and indexes are created before foreign keys so cyclic references
+// and unique-index targets do not rely on input order.
 func CompileSchema(members []SchemaMember) (SchemaArtifact, error) {
 	if len(members) == 0 {
 		return SchemaArtifact{}, fmt.Errorf("%w: no members", ErrSchemaCompilation)
@@ -93,6 +93,13 @@ func CompileSchema(members []SchemaMember) (SchemaArtifact, error) {
 	}
 	for _, member := range normalized {
 		for _, table := range member.Model.Tables {
+			for _, index := range table.Indexes {
+				writeIndex(&sql, member, table, index)
+			}
+		}
+	}
+	for _, member := range normalized {
+		for _, table := range member.Model.Tables {
 			for _, constraint := range table.Constraints {
 				if constraint.Kind != declaration.ConstraintForeignKey {
 					continue
@@ -100,9 +107,6 @@ func CompileSchema(members []SchemaMember) (SchemaArtifact, error) {
 				if err := writeForeignKey(&sql, member, table, constraint, byID); err != nil {
 					return SchemaArtifact{}, err
 				}
-			}
-			for _, index := range table.Indexes {
-				writeIndex(&sql, member, table, index)
 			}
 		}
 	}
@@ -177,8 +181,42 @@ func writeForeignKey(sql *strings.Builder, member SchemaMember, table declaratio
 			return fmt.Errorf("%w: foreign key %s target column %s", ErrSchemaCompilation, constraint.ID, column)
 		}
 	}
+	if !hasForeignKeyTarget(targetTable, constraint.ReferencedCols) {
+		return fmt.Errorf("%w: foreign key %s target %s.%s columns (%s) require a matching primary key, unique constraint, or unique index", ErrSchemaCompilation, constraint.ID, targetMember.Model.Namespace, targetTable.ID, strings.Join(constraint.ReferencedCols, ", "))
+	}
 	fmt.Fprintf(sql, "ALTER TABLE %s.%s ADD CONSTRAINT %s FOREIGN KEY (%s) REFERENCES %s.%s (%s);\n", quoteIdentifier(member.Model.Namespace), quoteIdentifier(table.ID), quoteIdentifier(constraint.ID), quoteIdentifiers(constraint.Columns), quoteIdentifier(targetMember.Model.Namespace), quoteIdentifier(targetTable.ID), quoteIdentifiers(constraint.ReferencedCols))
 	return nil
+}
+
+func hasForeignKeyTarget(table declaration.Table, columns []string) bool {
+	for _, constraint := range table.Constraints {
+		if (constraint.Kind == declaration.ConstraintPrimaryKey || constraint.Kind == declaration.ConstraintUnique) && sameKeyColumns(constraint.Columns, columns) {
+			return true
+		}
+	}
+	for _, index := range table.Indexes {
+		if index.Unique && sameKeyColumns(index.Columns, columns) {
+			return true
+		}
+	}
+	return false
+}
+
+func sameKeyColumns(key, columns []string) bool {
+	if len(key) != len(columns) {
+		return false
+	}
+	remaining := make(map[string]bool, len(key))
+	for _, column := range key {
+		remaining[column] = true
+	}
+	for _, column := range columns {
+		if !remaining[column] {
+			return false
+		}
+		delete(remaining, column)
+	}
+	return true
 }
 
 func resolveSchemaTable(member SchemaMember, ref declaration.Ref, byID map[string]SchemaMember) (SchemaMember, declaration.Table, error) {

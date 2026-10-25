@@ -141,7 +141,7 @@ func TestCompileMigrationsFreezesImportedForeignKeyTarget(t *testing.T) {
 	table := member.Model.Migrations[0].Snapshot[0].Tables[0]
 	table.Constraints = []declaration.Constraint{{ID: "fk-identity", Kind: declaration.ConstraintForeignKey, Columns: []string{"id"}, ReferencedTable: declaration.Ref{Member: "identity.data/v1", Symbol: "identities"}, ReferencedCols: []string{"id"}}}
 	member.Model.Migrations[0].Snapshot[0].Tables = []declaration.Table{table}
-	member.Model.Migrations[0].Snapshot = append(member.Model.Migrations[0].Snapshot, declaration.MigrationSchema{Member: "identity.data/v1", Namespace: "old_identity", Tables: []declaration.Table{{ID: "identities", Columns: []declaration.Column{{ID: "id", Type: declaration.TypeInt64}}}}})
+	member.Model.Migrations[0].Snapshot = append(member.Model.Migrations[0].Snapshot, declaration.MigrationSchema{Member: "identity.data/v1", Namespace: "old_identity", Tables: []declaration.Table{{ID: "identities", Columns: []declaration.Column{{ID: "id", Type: declaration.TypeInt64}}, Constraints: []declaration.Constraint{{ID: "identity-key", Kind: declaration.ConstraintPrimaryKey, Columns: []string{"id"}}}}}})
 	imported := postgres.SchemaMember{MemberID: "identity.data/v1", Resource: member.Resource, Model: declaration.Model{Namespace: "new_identity"}}
 	artifacts, err := postgres.CompileMigrations([]postgres.SchemaMember{member, imported}, "compiler/v1", postgres.MigrationHistory{})
 	if err != nil || !strings.Contains(artifacts[0].SQL, `REFERENCES "old_identity"."identities"`) {
