@@ -136,7 +136,7 @@ func writeGenerateError(err error, output io.Writer) {
 		}
 		return
 	}
-	if errors.Is(err, project.ErrGeneratedDrift) || errors.Is(err, project.ErrGeneratedPath) || errors.Is(err, project.ErrAtomicInstall) ||
+	if errors.Is(err, project.ErrInstallationIndeterminate) || errors.Is(err, project.ErrGeneratedDrift) || errors.Is(err, project.ErrGeneratedPath) || errors.Is(err, project.ErrAtomicInstall) ||
 		errors.Is(err, project.ErrEmitInput) || errors.Is(err, project.ErrInvalidActivation) || errors.Is(err, project.ErrDatabaseSelection) ||
 		errors.Is(err, project.ErrInvalidAssignments) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		fmt.Fprintln(output, "plystra-data: "+err.Error())

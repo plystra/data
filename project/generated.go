@@ -19,10 +19,26 @@ import (
 )
 
 var (
-	ErrGeneratedDrift = errors.New("Data generated output differs; existing files will not be overwritten")
-	ErrGeneratedPath  = errors.New("Data generated path is unsafe or unavailable")
-	ErrAtomicInstall  = errors.New("Data atomic first installation is unavailable")
+	ErrGeneratedDrift            = errors.New("Data generated output differs; existing files will not be overwritten")
+	ErrGeneratedPath             = errors.New("Data generated path is unsafe or unavailable")
+	ErrAtomicInstall             = errors.New("Data atomic first installation is unavailable")
+	ErrInstallationIndeterminate = errors.New("Data installation outcome is indeterminate")
 )
+
+// IndeterminateInstallation preserves the evidence location after an uncertain
+// native commit. It never asserts that filesystem changes were rolled back.
+type IndeterminateInstallation struct {
+	Stage string
+	Cause error
+}
+
+func (e *IndeterminateInstallation) Error() string {
+	return fmt.Sprintf("%s: %v; preserve dataaccess and staging %s (including moved directories); inspect before retrying; no rollback claimed", ErrInstallationIndeterminate, e.Cause, e.Stage)
+}
+
+func (e *IndeterminateInstallation) Unwrap() []error {
+	return []error{ErrInstallationIndeterminate, e.Cause}
+}
 
 // GeneratedDrift identifies a Project-relative mismatch without exposing bytes.
 type GeneratedDrift struct{ Path, Reason string }
@@ -88,9 +104,9 @@ func InstallGenerated(ctx context.Context, projectRoot string, plan EmitPlan, re
 	if err != nil {
 		return GenerationResult{}, ErrGeneratedPath
 	}
-	published := false
+	preserveEvidence := false
 	defer func() {
-		if published {
+		if preserveEvidence {
 			return
 		}
 		current, statErr := root.Lstat(stage)
@@ -162,17 +178,48 @@ func InstallGenerated(ctx context.Context, projectRoot string, plan EmitPlan, re
 	if err := ctx.Err(); err != nil {
 		return GenerationResult{}, err
 	}
-	// This no-replace rename is the commit point. Cancellation after publication
-	// does not turn a complete installed tree into a reported rollback.
-	if err := renameGeneratedFirst(root, stage); err != nil {
-		if checkGeneratedTree(ctx, root, "dataaccess", plan) == nil {
-			return result, nil
+	// Once a native commit may have happened, verification failures preserve all
+	// evidence. A failed name-based rename alone cannot prove a rollback.
+	attempted, renameErr := renameGeneratedFirst(root, stagedRoot, stage, stageIdentity)
+	if renameErr != nil {
+		if attempted {
+			current, statErr := root.Lstat(stage)
+			if statErr != nil || unsafeGeneratedInfo(current) || !os.SameFile(stageIdentity, current) || checkRootIdentity(root) != nil {
+				preserveEvidence = true
+				return GenerationResult{}, &IndeterminateInstallation{Stage: stage, Cause: renameErr}
+			}
 		}
-		return GenerationResult{}, ErrAtomicInstall
+		return GenerationResult{}, errors.Join(ErrAtomicInstall, renameErr)
 	}
-	published = true
+	preserveEvidence = true
+	if err := checkInstalledGeneration(ctx, root, stageIdentity, plan); err != nil {
+		return GenerationResult{}, &IndeterminateInstallation{Stage: stage, Cause: err}
+	}
 	result.Installed = true
 	return result, nil
+}
+
+func checkInstalledGeneration(ctx context.Context, root *os.Root, identity fs.FileInfo, plan EmitPlan) error {
+	if err := checkRootIdentity(root); err != nil {
+		return err
+	}
+	checkIdentity := func() error {
+		current, err := root.Lstat("dataaccess")
+		if err != nil || unsafeGeneratedInfo(current) || !current.IsDir() || !os.SameFile(identity, current) {
+			return ErrGeneratedPath
+		}
+		return nil
+	}
+	if err := checkIdentity(); err != nil {
+		return err
+	}
+	if err := checkGeneratedTree(ctx, root, "dataaccess", plan); err != nil {
+		return err
+	}
+	if err := checkIdentity(); err != nil {
+		return err
+	}
+	return checkRootIdentity(root)
 }
 
 // CheckGenerated compares all expected paths, bytes, effective modes and

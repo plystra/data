@@ -581,15 +581,34 @@ database provider visibility, contract and backend checks remain mandatory.
 All artifacts are written and verified in one private staging directory beneath
 the Project, on the destination volume. One directory rename publishes the
 whole tree and never replaces an existing destination, including an empty
-unknown directory created concurrently. An existing tree succeeds without a
-write only if its complete contents match the current validated plan. Changed,
-unknown, extra, or missing entries cause an explicit refusal; generation does
-not overwrite or repair them. Symlinks, Windows reparse points, unsafe paths,
+unknown directory created concurrently. A tree already present when installation
+starts succeeds without a write only if its complete contents match the current
+validated plan. A destination created during staging is refused even if its
+contents match; the command does not retry or silently adopt that other install.
+Changed, unknown, extra, or missing entries cause an explicit refusal; generation
+does not overwrite or repair them. Symlinks, Windows reparse points, unsafe paths,
 and mode changes are rejected. The filesystem checks compare every artifact's
 bytes, digest, compiler-validated ownership/provenance, and effective native
 mode; Windows checks the read-only attribute because it does not represent
 POSIX owner/group permission bits. The no-replace commit is implemented on
 Windows and Linux; other platforms reject first installation before staging.
+Windows binds rename to the already opened and verified staging directory,
+rather than reopening its mutable Project-relative name. On both platforms,
+success additionally requires that the installed directory retains that exact
+identity, its complete artifact tree still matches, and the Project root still
+has its original identity at the requested path.
+
+Linux `renameat2` cannot atomically assert a source inode while renaming a name.
+A concurrent staging replacement or Project-root move can therefore publish
+output, potentially briefly visible, before the final checks detect it. Such a
+result is an explicit indeterminate installation, never success or a claimed rollback. The command
+preserves installed, staged, and moved evidence and reports the staging name
+for inspection before retrying; it does not remove or restore user directories.
+Package callers can identify this outcome with `ErrInstallationIndeterminate`;
+the public command exits with an error and performs no automatic retry.
+These checks observe consistency at verification time and do not prevent later
+changes by other filesystem writers. This is not an inode-conditional Linux
+commit or filesystem isolation guarantee.
 
 `generate --check` performs the same fresh planning and input rechecks, then
 compares the whole existing tree without changing Project files. It rejects
@@ -597,10 +616,12 @@ every extra file or directory and never repairs drift. Both commands support
 JSON schema `plystra.data-generation/v1`, reporting `check`, `installed`, artifact
 count, input digest and output digest. Neither command executes application
 initialization or tests, alters Core selections/bindings, or contacts a database.
-Cancellation or failure before the rename removes owned staging and publishes
-no partial output. The rename is the commit point; cancellation after it does
-not claim the complete tree was rolled back. A hard process kill or power loss
-may retain private staging; this is not a crash-recovery or durability protocol.
+Cancellation or failure before a native rename attempt removes only identifiable
+owned staging and publishes no partial output. An uncertain native outcome or
+any failed post-rename identity/tree/root verification preserves evidence and
+reports an indeterminate installation. This includes cancellation that prevents
+post-commit verification; it never claims rollback. A hard process kill or power
+loss may retain private staging; this is not a crash-recovery or durability protocol.
 Updates, backend/provider switches, retained/applied migration history, and
 migration approval/apply are separate unfinished features. A filesystem install
 or drift result never claims current backend history or service acceptance.

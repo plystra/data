@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/plystra/data/project"
 	"golang.org/x/mod/module"
 	modzip "golang.org/x/mod/zip"
 )
@@ -30,6 +31,16 @@ func TestGenerateArgumentsAndCheckHelp(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	if code := run([]string{"generate", "--help"}, &stdout, &stderr); code != 0 || stderr.Len() != 0 || !strings.Contains(stdout.String(), "generate [--check]") {
 		t.Fatalf("generate help = %d, %q, %q", code, stdout.String(), stderr.String())
+	}
+}
+
+func TestGenerateReportsIndeterminateInstallation(t *testing.T) {
+	var stderr bytes.Buffer
+	writeGenerateError(&project.IndeterminateInstallation{Stage: ".plystra-data-stage-evidence", Cause: project.ErrGeneratedPath}, &stderr)
+	for _, want := range []string{"indeterminate", "preserve dataaccess and staging", ".plystra-data-stage-evidence", "no rollback claimed"} {
+		if !strings.Contains(stderr.String(), want) {
+			t.Fatalf("missing %q in uncertain install diagnostic: %s", want, &stderr)
+		}
 	}
 }
 

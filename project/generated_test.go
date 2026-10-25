@@ -3,12 +3,14 @@ package project_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/plystra/data/project"
@@ -108,6 +110,189 @@ func TestFirstInstallFailureAndCancellationPublishNothing(t *testing.T) {
 		t.Fatalf("invalid provenance accepted: %v", err)
 	}
 	assertNoStage(t, root)
+}
+
+func TestFirstInstallIdentityRaceNeverPublishesUnvalidatedSuccess(t *testing.T) {
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
+		return
+	}
+	for _, identical := range []bool{false, true} {
+		t.Run(fmt.Sprint(identical), func(t *testing.T) {
+			root, plan := generatedFixture(t)
+			var stage string
+			saved := filepath.Join(root, "validated-evidence")
+			ctx := &generationCommitContext{Context: t.Context(), root: root}
+			ctx.change = func() {
+				stages, err := filepath.Glob(filepath.Join(root, ".plystra-data-stage-*"))
+				if err != nil || len(stages) != 1 {
+					t.Fatalf("staging inventory = %v, %v", stages, err)
+				}
+				stage = stages[0]
+				if err := os.Rename(stage, saved); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Mkdir(stage, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if identical {
+					writeGeneratedTree(t, stage, plan)
+				} else if err := os.WriteFile(filepath.Join(stage, "unvalidated.txt"), []byte("preserve replacement"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			result, err := project.InstallGenerated(ctx, root, plan, func(context.Context) error { ctx.enabled.Store(true); return nil })
+			if !ctx.fired.Load() || err == nil || result.Installed {
+				t.Fatalf("identity race succeeded: %#v, %v", result, err)
+			}
+			if runtime.GOOS == "linux" {
+				if !errors.Is(err, project.ErrInstallationIndeterminate) {
+					t.Fatalf("Linux uncertain commit = %v", err)
+				}
+				stage = filepath.Join(root, "dataaccess")
+			} else if _, err := os.Stat(filepath.Join(root, "dataaccess")); !os.IsNotExist(err) {
+				t.Fatal("Windows published a replaced staging name")
+			}
+			if identical {
+				if !reflect.DeepEqual(snapshotGenerated(t, saved), snapshotGenerated(t, stage)) {
+					t.Fatal("identical replacement evidence changed")
+				}
+			} else if content, err := os.ReadFile(filepath.Join(stage, "unvalidated.txt")); err != nil || string(content) != "preserve replacement" {
+				t.Fatalf("replacement evidence lost: %v", err)
+			}
+			if len(snapshotGenerated(t, saved)) <= 1 {
+				t.Fatal("validated staging evidence was removed")
+			}
+		})
+	}
+}
+
+func TestFirstInstallMovedRootIsIndeterminate(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		return
+	}
+	root, plan := generatedFixture(t)
+	moved := root + "-moved"
+	t.Cleanup(func() { _ = os.RemoveAll(moved) })
+	ctx := &generationCommitContext{Context: t.Context(), root: root}
+	ctx.change = func() {
+		if err := os.Rename(root, moved); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(root, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "sentinel"), []byte("new root"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	result, err := project.InstallGenerated(ctx, root, plan, func(context.Context) error { ctx.enabled.Store(true); return nil })
+	if !ctx.fired.Load() || !errors.Is(err, project.ErrInstallationIndeterminate) || result.Installed {
+		t.Fatalf("moved Project succeeded: %#v, %v", result, err)
+	}
+	if content, err := os.ReadFile(filepath.Join(root, "sentinel")); err != nil || string(content) != "new root" {
+		t.Fatal("replacement Project root changed")
+	}
+	if err := project.CheckGenerated(t.Context(), moved, plan); err != nil {
+		t.Fatalf("moved installation evidence lost: %v", err)
+	}
+}
+
+func TestFirstInstallPostCommitVerificationPreservesEvidence(t *testing.T) {
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
+		return
+	}
+	for _, change := range []string{"content", "identity", "cancel"} {
+		t.Run(change, func(t *testing.T) {
+			root, plan := generatedFixture(t)
+			parent, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			ctx := &generationCommitContext{Context: parent, root: root, afterCommit: true}
+			var evidence map[string]string
+			var originalStage string
+			ctx.change = func() {
+				switch change {
+				case "content":
+					if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(plan.Response.Output.Artifacts[0].Path)), []byte("preserve changed artifact"), 0o644); err != nil {
+						t.Fatal(err)
+					}
+				case "identity":
+					if err := os.Rename(filepath.Join(root, "dataaccess"), filepath.Join(root, originalStage)); err != nil {
+						t.Fatal(err)
+					}
+					writeGeneratedFixture(t, root, plan)
+				case "cancel":
+					cancel()
+				}
+				evidence = snapshotGenerated(t, root)
+			}
+			result, err := project.InstallGenerated(ctx, root, plan, func(context.Context) error {
+				stages, err := filepath.Glob(filepath.Join(root, ".plystra-data-stage-*"))
+				if err != nil || len(stages) != 1 {
+					t.Fatalf("staging inventory = %v, %v", stages, err)
+				}
+				originalStage = filepath.Base(stages[0])
+				ctx.enabled.Store(true)
+				return nil
+			})
+			var uncertain *project.IndeterminateInstallation
+			if !ctx.fired.Load() || !errors.Is(err, project.ErrInstallationIndeterminate) || !errors.As(err, &uncertain) || result.Installed {
+				t.Fatalf("post-commit %s succeeded: %#v, %v", change, result, err)
+			}
+			if uncertain.Stage != originalStage || !reflect.DeepEqual(evidence, snapshotGenerated(t, root)) {
+				t.Fatal("indeterminate installation lost or changed evidence")
+			}
+			if change == "cancel" && !errors.Is(err, context.Canceled) {
+				t.Fatalf("lost cancellation cause: %v", err)
+			}
+		})
+	}
+}
+
+func TestFirstInstallConcurrentIdenticalDestinationIsRefusedWithoutChanges(t *testing.T) {
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
+		return
+	}
+	root, plan := generatedFixture(t)
+	var existing map[string]string
+	result, err := project.InstallGenerated(t.Context(), root, plan, func(context.Context) error {
+		writeGeneratedFixture(t, root, plan)
+		existing = snapshotGenerated(t, filepath.Join(root, "dataaccess"))
+		return nil
+	})
+	if !errors.Is(err, project.ErrAtomicInstall) || errors.Is(err, project.ErrInstallationIndeterminate) || result.Installed {
+		t.Fatalf("concurrent destination result = %#v, %v", result, err)
+	}
+	if !reflect.DeepEqual(existing, snapshotGenerated(t, filepath.Join(root, "dataaccess"))) {
+		t.Fatal("concurrent identical destination was changed")
+	}
+	assertNoStage(t, root)
+}
+
+// Err provides a deterministic scheduling barrier at the final pre-commit
+// cancellation check or the first post-commit tree check, without production hooks.
+type generationCommitContext struct {
+	context.Context
+	root        string
+	afterCommit bool
+	change      func()
+	enabled     atomic.Bool
+	fired       atomic.Bool
+}
+
+func (ctx *generationCommitContext) Err() error {
+	if ctx.enabled.Load() && !ctx.fired.Load() {
+		pc, _, _, _ := runtime.Caller(1)
+		caller := runtime.FuncForPC(pc)
+		_, statErr := os.Stat(filepath.Join(ctx.root, "dataaccess"))
+		ready := ctx.afterCommit && statErr == nil
+		if !ctx.afterCommit && caller != nil && strings.HasSuffix(caller.Name(), "project.InstallGenerated") {
+			ready = true
+		}
+		if ready && ctx.fired.CompareAndSwap(false, true) {
+			ctx.change()
+		}
+	}
+	return ctx.Context.Err()
 }
 
 func TestGeneratedCheckRejectsAllDriftAndNeverRepairs(t *testing.T) {
@@ -214,8 +399,13 @@ func generatedFixture(t *testing.T) (string, project.EmitPlan) {
 
 func writeGeneratedFixture(t *testing.T, root string, plan project.EmitPlan) {
 	t.Helper()
+	writeGeneratedTree(t, filepath.Join(root, "dataaccess"), plan)
+}
+
+func writeGeneratedTree(t *testing.T, tree string, plan project.EmitPlan) {
+	t.Helper()
 	for _, artifact := range plan.Response.Output.Artifacts {
-		name := filepath.Join(root, filepath.FromSlash(artifact.Path))
+		name := filepath.Join(tree, filepath.FromSlash(strings.TrimPrefix(artifact.Path, "dataaccess/")))
 		if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
 			t.Fatal(err)
 		}
