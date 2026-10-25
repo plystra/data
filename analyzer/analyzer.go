@@ -664,7 +664,7 @@ func (a *analysis) inspectRoot(pkg *parsedPackage, file *ast.File, spec *ast.Val
 	}
 	accessPackage, accessName, accessID, migrationOnly, ok := a.validateAccess(pkg, accessType)
 	if !ok {
-		a.addDiagnosticWithMember(pkg, fileName(pkg, file), initializer, CodeAccessContractMismatch, "Data Member access type is not a validated Resource contract or declaration.NoAccess", "Use a discovered canonical Resource contract or declaration.NoAccess.", memberID, name.Name)
+		a.addDiagnosticWithMember(pkg, fileName(pkg, file), initializer, CodeAccessContractMismatch, "Data Member access type is not a validated importable Resource contract or declaration.NoAccess", "Use a discovered canonical Resource contract from an importable library package, or declaration.NoAccess.", memberID, name.Name)
 		return
 	}
 	checker := literalChecker{analysis: a, packagePath: pkg.source.ImportPath, file: fileName(pkg, file), memberID: memberID, symbol: name.Name, nodes: 0}
@@ -770,7 +770,7 @@ func memberTypeSyntax(expr ast.Expr) (ast.Expr, []ast.Expr) {
 
 func (a *analysis) validateAccess(pkg *parsedPackage, access types.Type) (string, string, string, bool, bool) {
 	named, ok := types.Unalias(access).(*types.Named)
-	if !ok || named.Obj().Pkg() == nil {
+	if !ok || named.Obj().Pkg() == nil || named.Obj().Pkg().Name() == "main" {
 		return "", "", "", false, false
 	}
 	object := named.Obj()

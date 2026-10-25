@@ -37,9 +37,13 @@ normalized model and digest preserve that mapping, and duplicate or invalid
 method names fail declaration analysis. The `Method` field alone supplies
 identity: Data requires exact name coverage against a type-checked authored
 access Resource before accepting its analysis result, including embedded
-methods; unmatched, unexported, and lifecycle methods are rejected. A directly
-callable SELECT query additionally declares `Cardinality` (`exactly_one`,
-`zero_or_one`, or `many`) and maps each parameter and typed result through an
+methods; unmatched, unexported, and lifecycle methods are rejected. The access
+Resource must be defined in an importable library package. A Resource defined
+in `package main` is rejected during analysis with an access-contract diagnostic,
+because a generated provider cannot import a Go executable. A main package may
+still declare members using an imported library Resource or `declaration.NoAccess`.
+A directly callable SELECT query additionally declares `Cardinality`
+(`exactly_one`, `zero_or_one`, or `many`) and maps each parameter and typed result through an
 exported `GoField`.
 Its authored method has the shape
 `Method(context.Context, Request) (Row, error)`, `(*Row, error)`, or
