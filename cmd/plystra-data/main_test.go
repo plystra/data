@@ -55,7 +55,7 @@ func TestInspectAssignmentsRejectsInvalidProjectInput(t *testing.T) {
 		args []string
 		want string
 	}{
-		{"unknown command", []string{"generate"}, "usage:"},
+		{"unknown command", []string{"not-a-command"}, "usage:"},
 		{"invalid format", []string{"inspect", "assignments", "--project", root, "--format", "yaml"}, "expected --format"},
 		{"missing file", []string{"inspect", "assignments", "--project", root}, "cannot read plystra.data.yaml"},
 		{"missing directory", []string{"inspect", "assignments", "--project", filepath.Join(root, "missing")}, "Project directory is unavailable"},
