@@ -176,9 +176,14 @@ func writeForeignKey(sql *strings.Builder, member SchemaMember, table declaratio
 	if len(constraint.Columns) != len(constraint.ReferencedCols) {
 		return fmt.Errorf("%w: foreign key %s column count", ErrSchemaCompilation, constraint.ID)
 	}
-	for _, column := range constraint.ReferencedCols {
-		if !hasColumn(targetTable, column) {
+	for i, column := range constraint.ReferencedCols {
+		right, exists := columnByID(targetTable, column)
+		if !exists {
 			return fmt.Errorf("%w: foreign key %s target column %s", ErrSchemaCompilation, constraint.ID, column)
+		}
+		left, _ := columnByID(table, constraint.Columns[i])
+		if left.Type != right.Type {
+			return fmt.Errorf("%w: foreign key %s column %s type %s does not match target column %s type %s", ErrSchemaCompilation, constraint.ID, left.ID, left.Type, right.ID, right.Type)
 		}
 	}
 	if !hasForeignKeyTarget(targetTable, constraint.ReferencedCols) {

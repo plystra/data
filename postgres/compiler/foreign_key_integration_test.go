@@ -74,6 +74,45 @@ func TestPostgresForeignKeyTargetsAndIndexOrdering(t *testing.T) {
 	}
 }
 
+func TestPostgresForeignKeyScalarCompatibility(t *testing.T) {
+	for _, scalar := range []declaration.ScalarType{declaration.TypeBool, declaration.TypeBytes, declaration.TypeFloat64, declaration.TypeInt64, declaration.TypeString, declaration.TypeTimestamp, declaration.TypeUint64, declaration.TypeUUID} {
+		t.Run(string(scalar), func(t *testing.T) {
+			ctx, _ := checkDatabase(t)
+			conn, err := pgx.Connect(ctx, os.Getenv("PLYSTRA_CHECK_DATABASE_URL"))
+			if err != nil {
+				t.Fatal("connect to isolated database failed")
+			}
+			t.Cleanup(func() { _ = conn.Close(context.Background()) })
+			members := foreignKeyMembers(declaration.ConstraintPrimaryKey, []string{"a"}, []string{"a"}, false, false)
+			members[0].Model.Tables[0].Columns = append([]declaration.Column(nil), members[0].Model.Tables[0].Columns...)
+			members[1].Model.Tables[0].Columns[0].Type = scalar
+			members[0].Model.Tables[0].Columns[0].Type = scalar
+			schema, err := compiler.CompileSchema(members)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := conn.Exec(ctx, schema.SQL); err != nil {
+				t.Fatal("matching scalar FK failed PostgreSQL DDL", err)
+			}
+		})
+	}
+	t.Run("mixed column pairing", func(t *testing.T) {
+		ctx, _ := checkDatabase(t)
+		conn, err := pgx.Connect(ctx, os.Getenv("PLYSTRA_CHECK_DATABASE_URL"))
+		if err != nil {
+			t.Fatal("connect to isolated database failed")
+		}
+		t.Cleanup(func() { _ = conn.Close(context.Background()) })
+		schema, err := compiler.CompileSchema(mixedForeignKeyMembers())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := conn.Exec(ctx, schema.SQL); err != nil {
+			t.Fatal("mixed-type FK pairing failed PostgreSQL DDL", err)
+		}
+	})
+}
+
 func TestPostgresForeignKeyMigrationIndexOrdering(t *testing.T) {
 	ctx, backend := checkDatabase(t)
 	member := selfReferencingMember()

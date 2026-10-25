@@ -133,6 +133,11 @@ rejects cross-Resource foreign keys before any backend operation.
 Each foreign key must reference exactly the columns of a primary key, unique
 constraint, or unique index. Column order may differ from the target key;
 subsets, supersets, repeated target columns, and ordinary indexes do not qualify.
+Analysis checks that the source and target lists have the same length and each
+paired column has the same declared scalar type, including imported targets.
+PostgreSQL lowering repeats this type check. Different nullability is allowed;
+implicit numeric conversions do not replace the exact Data type contract. Frozen
+migration snapshots already enforce the same column-count and scalar rules.
 Schema DDL creates all tables and indexes before adding foreign keys, including
 keys backed by indexes in another active member.
 Table constraints also accept `Constraint{ID: "amount-positive", Kind:

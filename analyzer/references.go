@@ -75,8 +75,20 @@ func (a *analysis) validateMemberReferences(root Root, symbols map[string]member
 				continue
 			}
 			target, ok := a.resolveTable(root, constraint.ReferencedTable, symbols)
-			if ok {
-				a.validateColumns(root, target, constraint.ReferencedCols)
+			if !ok {
+				continue
+			}
+			a.validateColumns(root, target, constraint.ReferencedCols)
+			if len(constraint.Columns) != len(constraint.ReferencedCols) {
+				a.referenceDiagnostic(root, CodeTypeCheck, "Data foreign-key column counts differ", "Pair each source column with exactly one target column.", constraint.ID)
+				continue
+			}
+			for i, name := range constraint.ReferencedCols {
+				left, _ := columnByID(table, constraint.Columns[i])
+				right, exists := columnByID(target, name)
+				if exists && left.Type != right.Type {
+					a.referenceDiagnostic(root, CodeTypeCheck, "Data foreign-key columns have different scalar types", "Use the same declared scalar type for each source and target column pair.", constraint.ID)
+				}
 			}
 		}
 	}

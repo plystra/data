@@ -69,6 +69,47 @@ func TestCompileForeignKeyRequiresExactTargetKey(t *testing.T) {
 	}
 }
 
+func TestCompileForeignKeyRequiresMatchingScalarTypes(t *testing.T) {
+	for _, scalar := range []declaration.ScalarType{declaration.TypeBool, declaration.TypeBytes, declaration.TypeFloat64, declaration.TypeInt64, declaration.TypeString, declaration.TypeTimestamp, declaration.TypeUint64, declaration.TypeUUID} {
+		t.Run(string(scalar), func(t *testing.T) {
+			members := foreignKeyMembers(declaration.ConstraintPrimaryKey, []string{"a"}, []string{"a"}, false, false)
+			members[0].Model.Tables[0].Columns = append([]declaration.Column(nil), members[0].Model.Tables[0].Columns...)
+			members[1].Model.Tables[0].Columns[0].Type = scalar
+			members[0].Model.Tables[0].Columns[0].Type = scalar
+			members[0].Model.Tables[0].Columns[0].Nullable = true
+			if _, err := compiler.CompileSchema(members); err != nil {
+				t.Fatal("matching nullable source rejected", err)
+			}
+			members[0].Model.Tables[0].Columns[0].Type = declaration.TypeInt64
+			if scalar == declaration.TypeInt64 {
+				members[0].Model.Tables[0].Columns[0].Type = declaration.TypeUint64
+			}
+			if artifact, err := compiler.CompileSchema(members); !errors.Is(err, compiler.ErrSchemaCompilation) || artifact != (compiler.SchemaArtifact{}) || !strings.Contains(err.Error(), "parent-ref") {
+				t.Fatalf("mismatched source type accepted: %#v, %v", artifact, err)
+			}
+		})
+	}
+}
+
+func mixedForeignKeyMembers() []compiler.SchemaMember {
+	members := foreignKeyMembers(declaration.ConstraintPrimaryKey, []string{"a", "b"}, []string{"b", "a"}, false, false)
+	members[0].Model.Tables[0].Columns = append([]declaration.Column(nil), members[0].Model.Tables[0].Columns...)
+	members[0].Model.Tables[0].Columns[0].Type = declaration.TypeString
+	members[1].Model.Tables[0].Columns[1].Type = declaration.TypeString
+	return members
+}
+
+func TestCompileForeignKeyPreservesColumnTypePairing(t *testing.T) {
+	members := mixedForeignKeyMembers()
+	if _, err := compiler.CompileSchema(members); err != nil {
+		t.Fatal("permuted mixed-type FK rejected", err)
+	}
+	members[0].Model.Tables[0].Constraints[0].ReferencedCols = []string{"a", "b"}
+	if artifact, err := compiler.CompileSchema(members); !errors.Is(err, compiler.ErrSchemaCompilation) || artifact != (compiler.SchemaArtifact{}) {
+		t.Fatalf("mixed-type FK pairing ignored: %#v, %v", artifact, err)
+	}
+}
+
 func TestCompileForeignKeyIndexesPrecedeConstraints(t *testing.T) {
 	members := foreignKeyMembers("", []string{"a", "b"}, []string{"b", "a"}, true, true)
 	first, err := compiler.CompileSchema(members)
