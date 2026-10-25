@@ -700,6 +700,7 @@ func validateTable(table Table) error {
 		}
 	}
 	constraints := map[string]struct{}{}
+	primaryKey := ""
 	for _, constraint := range table.Constraints {
 		if !validSymbol(constraint.ID) {
 			return fmt.Errorf("%w: constraint %q", ErrInvalidSchema, constraint.ID)
@@ -708,6 +709,12 @@ func validateTable(table Table) error {
 			return fmt.Errorf("%w: constraint %q", ErrDuplicate, constraint.ID)
 		}
 		constraints[constraint.ID] = struct{}{}
+		if constraint.Kind == ConstraintPrimaryKey {
+			if primaryKey != "" {
+				return fmt.Errorf("%w: table %q has multiple primary keys (%q and %q)", ErrInvalidSchema, table.ID, primaryKey, constraint.ID)
+			}
+			primaryKey = constraint.ID
+		}
 		if constraint.Kind == ConstraintCheck {
 			if len(constraint.Columns) != 0 || constraint.ReferencedTable != (Ref{}) || len(constraint.ReferencedCols) != 0 {
 				return fmt.Errorf("%w: CHECK has non-CHECK fields", ErrInvalidSchema)

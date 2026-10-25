@@ -130,6 +130,11 @@ The `postgres/compiler.CompileSchema` lowerer turns normalized models assigned t
 database Resource into deterministic PostgreSQL schema DDL, including scalar
 types, defaults, constraints, indexes, and same-Resource foreign keys; it
 rejects cross-Resource foreign keys before any backend operation.
+Each table may have at most one primary-key constraint, including frozen
+migration tables. Multiple primary keys fail declaration normalization and
+source analysis before emission. A primary key may contain multiple columns;
+its authored column order is preserved. Keyless tables and additional UNIQUE
+constraints remain supported.
 PostgreSQL table, column, constraint and index names, plus SELECT and RETURNING
 output aliases, are limited to 63 bytes. Compilation rejects longer physical
 names before returning artifacts; it never relies on PostgreSQL truncation.
