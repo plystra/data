@@ -1,0 +1,61 @@
+package access_test
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"example.com/uuidfixture/contract"
+	access "example.com/uuidfixture/providers/identities.records/v1"
+	"github.com/plystra/data/postgres"
+	"github.com/plystra/kernel/configuration"
+)
+
+func TestGeneratedUUIDLiterals(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	resolver, err := configuration.NewResolver(configuration.ResolverOptions{MaximumValueBytes: 4096})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reference, err := configuration.NewEnvironmentReference("PLYSTRA_CHECK_DATABASE_URL")
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret, err := resolver.Resolve(ctx, reference)
+	if err != nil {
+		t.Fatal("resolve disposable PostgreSQL failed")
+	}
+	backend, err := postgres.New(postgres.Config{URL: secret, MaxConnections: 2, HealthTimeout: 5 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := backend.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer backend.Stop(context.Background())
+	provider, err := access.New(backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var resource contract.Resource = provider
+	want := [16]byte{0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef}
+	for _, create := range []func(context.Context, contract.Request) (contract.Row, error){resource.Default, resource.Insert} {
+		row, err := create(ctx, contract.Request{})
+		if err != nil || row.Identity != want || row.Optional != nil {
+			t.Fatalf("UUID default or INSERT: %#v, %v", row, err)
+		}
+	}
+	rows, err := resource.Read(ctx, contract.Request{})
+	if err != nil || len(rows) != 2 || rows[0].Identity != want || rows[1].Identity != want || rows[0].Optional != nil || rows[1].Optional != nil {
+		t.Fatalf("UUID predicate: %#v, %v", rows, err)
+	}
+	row, err := resource.Update(ctx, contract.Request{})
+	if err != nil || row.Identity != [16]byte{255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255} {
+		t.Fatalf("UUID UPDATE: %#v, %v", row, err)
+	}
+	rows, err = resource.Read(ctx, contract.Request{})
+	if err != nil || len(rows) != 1 || rows[0].Identity != want {
+		t.Fatalf("UUID predicate after UPDATE: %#v, %v", rows, err)
+	}
+}

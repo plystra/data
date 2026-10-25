@@ -278,6 +278,8 @@ func defaultSQL(columnType declaration.ScalarType, value declaration.Value) (str
 		return "'" + strings.ReplaceAll(value.String, "'", "''") + "'", nil
 	case declaration.TypeUint64:
 		return strconv.FormatUint(value.Uint64, 10), nil
+	case declaration.TypeUUID:
+		return "'" + strings.ToLower(value.String) + "'::uuid", nil
 	default:
 		return "", fmt.Errorf("defaults for scalar type %q are unsupported", value.Kind)
 	}

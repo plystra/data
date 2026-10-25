@@ -104,6 +104,9 @@ func Float64(value float64) Value { return Value{Kind: TypeFloat64, Set: true, F
 func Bool(value bool) Value       { return Value{Kind: TypeBool, Set: true, Bool: value} }
 func Bytes(value string) Value    { return Value{Kind: TypeBytes, Set: true, Bytes: value} }
 
+// UUID accepts the hyphenated 8-4-4-4-12 hexadecimal form, checked by Normalize.
+func UUID(value string) Value { return Value{Kind: TypeUUID, Set: true, String: value} }
+
 // Parameter is one named typed query input.
 type Parameter struct {
 	ID      string     `json:"id"`
@@ -848,6 +851,11 @@ func validateCheck(table Table, predicate Predicate) error {
 				return fmt.Errorf("%w: CHECK text literal", ErrInvalidSchema)
 			}
 			closed.String = value.String
+		case TypeUUID:
+			if err := validateValue(value); err != nil {
+				return err
+			}
+			closed.String = value.String
 		default:
 			return fmt.Errorf("%w: CHECK literal type", ErrUnsupported)
 		}
@@ -1457,8 +1465,19 @@ func validateValue(value Value) error {
 	if !value.Set {
 		return nil
 	}
-	if !validScalar(value.Kind) || value.Kind == TypeUUID || value.Kind == TypeTimestamp {
+	if !validScalar(value.Kind) || value.Kind == TypeTimestamp {
 		return fmt.Errorf("%w: value kind %q", ErrUnsupported, value.Kind)
+	}
+	if value.Kind == TypeUUID {
+		if len(value.String) != 36 || value.String[8] != '-' || value.String[13] != '-' || value.String[18] != '-' || value.String[23] != '-' {
+			return fmt.Errorf("%w: UUID literal must use 8-4-4-4-12 hexadecimal form", ErrInvalidSchema)
+		}
+		if decoded, err := hex.DecodeString(strings.ReplaceAll(value.String, "-", "")); err != nil || len(decoded) != 16 {
+			return fmt.Errorf("%w: UUID literal contains invalid hexadecimal digits", ErrInvalidSchema)
+		}
+		if value != (Value{Kind: TypeUUID, Set: true, String: value.String}) {
+			return fmt.Errorf("%w: UUID literal has ignored fields", ErrInvalidSchema)
+		}
 	}
 	if value.Kind == TypeString && !utf8.ValidString(value.String) {
 		return fmt.Errorf("%w: value is not UTF-8", ErrInvalidSchema)

@@ -65,8 +65,15 @@ Nullable UUID results use `*[16]byte`; PostgreSQL's
 native `UUID` type preserves all 16 bytes, including the all-zero UUID as a
 present value distinct from SQL NULL. Generated query and atomic-plan
 arguments, results, and earlier-result bindings use this same binary shape
-without a UUID library dependency. UUID and timestamp literal/default parsing
-remain unsupported.
+without a UUID library dependency. UUID defaults and literals use
+`declaration.Value{Kind: declaration.TypeUUID, Set: true, String: "01234567-89ab-cdef-0123-456789abcdef"}`.
+The string must have the hyphenated 8-4-4-4-12 hexadecimal form; upper- and
+lower-case digits are accepted, including the all-zero UUID and every bit
+pattern. PostgreSQL emission uses lower-case text with an explicit `::uuid`
+cast. Defaults, assignments, predicates, CHECKs, migrations and atomic plans
+share this literal form. Programmatic Go callers may use `declaration.UUID`,
+but helper calls remain forbidden inside authored declaration roots.
+Timestamp literal/default parsing remains unsupported.
 PostgreSQL stores `uint64` as `NUMERIC(20,0)` and preserves its full
 range from zero through 18446744073709551615 without floating-point conversion.
 Nullable uint64 results use `*uint64`. Generated requests, rows, and atomic-plan
@@ -117,7 +124,8 @@ predicate grammar: comparisons against a same-type column of the same table or
 a closed literal, nested AND/OR, and IS NULL/IS NOT NULL. It rejects parameters,
 cross-table/member references, empty expressions, ignored fields, and authored
 SQL before lowering. Literals support bool, bytes (hex), finite float64, int64,
-uint64, and UTF-8 text without NUL; UUID/timestamp literals remain unsupported.
+uint64, UUID in the hyphenated form above, and UTF-8 text without NUL;
+timestamp literals remain unsupported.
 Expression depth and node counts are bounded, and normalized expressions are
 deep copies included in logical digests. This is a bounded CHECK subset:
 functions, arithmetic, regex, subqueries, and arbitrary SQL are not accepted.
