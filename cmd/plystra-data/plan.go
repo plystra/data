@@ -52,7 +52,12 @@ func runPlan(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "plystra-data: compatible Core CLI Resource inspection is unavailable")
 		return 2
 	}
-	plan, err := project.PlanCurrentProject(ctx, root, project.SourceOptions{Offline: *offline}, configured)
+	resourceInputs, err := project.GenerationResourceInputs(configured)
+	if err != nil {
+		fmt.Fprintln(stderr, "plystra-data: "+err.Error())
+		return 2
+	}
+	plan, err := project.PlanCurrentProject(ctx, root, project.SourceOptions{Offline: *offline}, resourceInputs)
 	if err != nil {
 		var rejected *project.EmitAnalysisError
 		if errors.As(err, &rejected) {

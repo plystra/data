@@ -85,7 +85,7 @@ type identities are bound to the analyze result.
 `postgres/compiler.CompilePlans` lowers these bindings and assertions into
 typed atomic plan templates. PostgreSQL provider generation supports the
 directly callable SELECTs, INSERT/UPDATE/DELETE mutations, and callable atomic
-plans described below. Project installation remains incomplete.
+plans described below. First installation is described below; updates remain incomplete.
 The `postgres/compiler.CompileSchema` lowerer turns normalized models assigned to one
 database Resource into deterministic PostgreSQL schema DDL, including scalar
 types, defaults, constraints, indexes, and same-Resource foreign keys; it
@@ -232,7 +232,7 @@ template, including request fields, output mappings, bindings and assertions.
 Compilation validates templates with temporary typed probes but returns no
 invented input values. Callers must bind every request input before execution.
 Generated plan methods bind these templates through authored access contracts.
-Data-owned artifact installation remains incomplete.
+Data-owned first installation is described below; artifact updates remain incomplete.
 
 The runtime `database.Plan` can bind an argument to a prior result with
 `database.ResultArgument(kind, statementID, zeroBasedColumn)`. Validation
@@ -342,7 +342,7 @@ rechecks compiler selection and source inputs before returning. It does not
 compile authored packages or install Project artifacts. Authored access
 Resource members can now be analyzed. The separate emit phase stages supported
 query and atomic plan providers. `project.PlanCurrentProject` orchestrates read-only
-analysis and emission; transactional installation remains incomplete.
+analysis and emission. First installation and read-only drift checks are described below.
 
 The compiler command writes no generated files and emits no non-protocol
 stdout. The distribution contract is recorded in
@@ -428,9 +428,9 @@ that downstream `dataaccess/` output has the same visibility. Move these
 public types to an ordinary public package; similarly spelled public segments
 such as `internalized` remain supported.
 
-Emit still does not install staged files in an application. Data-specific
-Project installation and drift checks belong outside the generic Core CLI and
-remain separate unfinished work. Read-only planning is described below. This
+Emit itself writes no application files. The Data-owned `generate` command
+provides first installation and read-only drift checks outside the generic Core
+CLI; updates and retained-history orchestration remain incomplete. This
 bounded provider subset does not complete AuthN/AuthZ persistence or their
 cross-member atomic integration plans.
 
@@ -456,7 +456,7 @@ unknown fields, invalid names, duplicate access names, and access names that
 collide with an assigned database Resource are rejected. Assignment inspection
 does not analyze declarations, select a compiler, activate members, generate
 providers, or install artifacts; use the separate Data-owned analysis and
-planning commands for validated in-memory output. Installation remains incomplete.
+planning commands for validated in-memory output and `generate` for first installation.
 
 `plystra-data inspect sources --project DIR` reads the selected Go module graph
 and reports Go-selected authored files in packages with active `//plystra:data`
@@ -563,8 +563,68 @@ paths and digests. Planning changes no Project files, selects or binds no Core
 Resource, and installs nothing. It does not inspect a database, observe target
 migration history, supply retained historical artifacts, or approve/apply a
 migration. It is a generation artifact plan, separate from migration planning;
-retained-history orchestration, transactional installation, and drift checks
-remain incomplete.
+retained-history orchestration and artifact updates remain incomplete.
+
+`plystra-data generate --project DIR [--format text|json] [--offline]` installs
+the complete validated artifact set into an absent `dataaccess/` tree. It uses
+the selected compiler's `PlanCurrentProject` flow and reconstructs the frozen
+input identity immediately before installation, rechecking selected compiler,
+source/type snapshot, build context, module/workspace inputs, Data assignments,
+Project configuration bytes, and the complete Core configured-Resource facts.
+Runtime configuration bytes are retained only for in-memory comparison and are
+never recorded in a digest or manifest. `plan` and `generate` use
+`project.GenerationResourceInputs` to preserve Resource choices and provenance
+while excluding visibility of this Project's own generated providers; installing
+a provider therefore cannot change its own generation input identity. Selected
+database provider visibility, contract and backend checks remain mandatory.
+
+All artifacts are written and verified in one private staging directory beneath
+the Project, on the destination volume. One directory rename publishes the
+whole tree and never replaces an existing destination, including an empty
+unknown directory created concurrently. A tree already present when installation
+starts succeeds without a write only if its complete contents match the current
+validated plan. A destination created during staging is refused even if its
+contents match; the command does not retry or silently adopt that other install.
+Changed, unknown, extra, or missing entries cause an explicit refusal; generation
+does not overwrite or repair them. Symlinks, Windows reparse points, unsafe paths,
+and mode changes are rejected. The filesystem checks compare every artifact's
+bytes, digest, compiler-validated ownership/provenance, and effective native
+mode; Windows checks the read-only attribute because it does not represent
+POSIX owner/group permission bits. The no-replace commit is implemented on
+Windows and Linux; other platforms reject first installation before staging.
+Windows binds rename to the already opened and verified staging directory,
+rather than reopening its mutable Project-relative name. On both platforms,
+success additionally requires that the installed directory retains that exact
+identity, its complete artifact tree still matches, and the Project root still
+has its original identity at the requested path.
+
+Linux `renameat2` cannot atomically assert a source inode while renaming a name.
+A concurrent staging replacement or Project-root move can therefore publish
+output, potentially briefly visible, before the final checks detect it. Such a
+result is an explicit indeterminate installation, never success or a claimed rollback. The command
+preserves installed, staged, and moved evidence and reports the staging name
+for inspection before retrying; it does not remove or restore user directories.
+Package callers can identify this outcome with `ErrInstallationIndeterminate`;
+the public command exits with an error and performs no automatic retry.
+These checks observe consistency at verification time and do not prevent later
+changes by other filesystem writers. This is not an inode-conditional Linux
+commit or filesystem isolation guarantee.
+
+`generate --check` performs the same fresh planning and input rechecks, then
+compares the whole existing tree without changing Project files. It rejects
+every extra file or directory and never repairs drift. Both commands support
+JSON schema `plystra.data-generation/v1`, reporting `check`, `installed`, artifact
+count, input digest and output digest. Neither command executes application
+initialization or tests, alters Core selections/bindings, or contacts a database.
+Cancellation or failure before a native rename attempt removes only identifiable
+owned staging and publishes no partial output. An uncertain native outcome or
+any failed post-rename identity/tree/root verification preserves evidence and
+reports an indeterminate installation. This includes cancellation that prevents
+post-commit verification; it never claims rollback. A hard process kill or power
+loss may retain private staging; this is not a crash-recovery or durability protocol.
+Updates, backend/provider switches, retained/applied migration history, and
+migration approval/apply are separate unfinished features. A filesystem install
+or drift result never claims current backend history or service acceptance.
 
 ## Module
 
