@@ -1,0 +1,74 @@
+package integration
+
+import (
+	"example.com/integrationfixture/contract"
+	"github.com/plystra/data/declaration"
+)
+
+//plystra:data enrollment.writer/v1
+var Enrollment = declaration.Member[contract.Resource]{
+	Namespace: "enrollment",
+	Imports:   []string{"accounts.store/v1", "members.store/v1"},
+	Queries: []declaration.Query{
+		{ID: "create-account", Operation: "insert", Table: declaration.Ref{Member: "accounts.store/v1", Symbol: "accounts"},
+			Parameters: []declaration.Parameter{{ID: "id", Type: "int64"}, {ID: "name", Type: "string"}},
+			Assignments: []declaration.Assignment{
+				{Column: "id", Value: declaration.Value{Set: true, Kind: "int64", Parameter: "id"}},
+				{Column: "name", Value: declaration.Value{Set: true, Kind: "string", Parameter: "name"}},
+			},
+			Returning: []declaration.Projection{{Column: "id"}, {Column: "name"}},
+			Results:   []declaration.ResultField{{ID: "id", Source: "id", Type: "int64"}, {ID: "name", Source: "name", Type: "string"}},
+		},
+		{ID: "create-member", Operation: "insert", Table: declaration.Ref{Member: "members.store/v1", Symbol: "members"},
+			Parameters: []declaration.Parameter{{ID: "id", Type: "int64"}, {ID: "account", Type: "int64"}},
+			Assignments: []declaration.Assignment{
+				{Column: "id", Value: declaration.Value{Set: true, Kind: "int64", Parameter: "id"}},
+				{Column: "account", Value: declaration.Value{Set: true, Kind: "int64", Parameter: "account"}},
+			},
+			Returning: []declaration.Projection{{Column: "id"}},
+			Results:   []declaration.ResultField{{ID: "id", Source: "id", Type: "int64"}},
+		},
+		{ID: "read-enrollment", Method: "Read", Cardinality: "many", Operation: "select",
+			Table: declaration.Ref{Member: "accounts.store/v1", Symbol: "accounts"},
+			Joins: []declaration.Join{{Kind: "inner", Table: declaration.Ref{Member: "members.store/v1", Symbol: "members"},
+				On: declaration.JoinCondition{
+					Left:  declaration.ColumnRef{Table: declaration.Ref{Member: "accounts.store/v1", Symbol: "accounts"}, Column: "id"},
+					Right: declaration.ColumnRef{Table: declaration.Ref{Member: "members.store/v1", Symbol: "members"}, Column: "account"},
+				},
+			}},
+			Parameters: []declaration.Parameter{{ID: "id", GoField: "AccountID", Type: "int64"}},
+			Predicate:  declaration.Predicate{Kind: "equal", Left: declaration.ColumnRef{Column: "id"}, Value: declaration.Value{Set: true, Kind: "int64", Parameter: "id"}},
+			Projection: []declaration.Projection{
+				{Column: "id", Alias: "account-id"},
+				{Column: "name"},
+				{Table: declaration.Ref{Member: "members.store/v1", Symbol: "members"}, Column: "id", Alias: "member-id"},
+			},
+			Results: []declaration.ResultField{
+				{ID: "account-id", GoField: "AccountID", Source: "account-id", Type: "int64"},
+				{ID: "name", GoField: "Name", Source: "name", Type: "string"},
+				{ID: "member-id", GoField: "MemberID", Source: "member-id", Type: "int64"},
+			},
+		},
+		{ID: "read-account", Method: "Account", Cardinality: "zero_or_one", Operation: "select",
+			Table:      declaration.Ref{Member: "accounts.store/v1", Symbol: "accounts"},
+			Parameters: []declaration.Parameter{{ID: "id", GoField: "AccountID", Type: "int64"}},
+			Predicate:  declaration.Predicate{Kind: "equal", Left: declaration.ColumnRef{Column: "id"}, Value: declaration.Value{Set: true, Kind: "int64", Parameter: "id"}},
+			Projection: []declaration.Projection{{Column: "id"}, {Column: "name"}},
+			Results:    []declaration.ResultField{{ID: "id", GoField: "ID", Source: "id", Type: "int64"}, {ID: "name", GoField: "Name", Source: "name", Type: "string"}},
+		},
+	},
+	Plans: []declaration.Plan{{ID: "enroll", Method: "Enroll",
+		Parameters: []declaration.Parameter{{ID: "account-id", GoField: "AccountID", Type: "int64"}, {ID: "member-id", GoField: "MemberID", Type: "int64"}, {ID: "name", GoField: "Name", Type: "string"}},
+		Statements: []declaration.PlanStatement{
+			{ID: "account", Query: declaration.Ref{Symbol: "create-account"}, Cardinality: "exactly_one", Affected: declaration.AffectedRows{Set: true, Min: 1, Max: 1},
+				Bindings: []declaration.PlanBinding{{Parameter: "id", FromParameter: "account-id"}, {Parameter: "name", FromParameter: "name"}},
+			},
+			{ID: "member", Query: declaration.Ref{Symbol: "create-member"}, Cardinality: "exactly_one", Affected: declaration.AffectedRows{Set: true, Min: 1, Max: 1},
+				Bindings: []declaration.PlanBinding{{Parameter: "id", FromParameter: "member-id"}, {Parameter: "account", FromStatement: "account", FromResult: "id"}},
+			},
+		},
+		Outputs: []declaration.PlanOutput{{Statement: "account", Result: "id", GoField: "AccountID"}, {Statement: "account", Result: "name", GoField: "Name"}, {Statement: "member", Result: "id", GoField: "MemberID"}},
+	}},
+}
+
+func init() { panic("declaration initialization must not execute") }

@@ -1,0 +1,125 @@
+//go:build integration
+
+package checks_test
+
+import (
+	"context"
+	"crypto/rand"
+	_ "embed"
+	"encoding/hex"
+	"errors"
+	"net/url"
+	"os"
+	"reflect"
+	"testing"
+	"time"
+
+	"example.com/integrationfixture/contract"
+	access "example.com/integrationfixture/dataaccess/database.primary/providers/enrollment.writer/v1"
+	"github.com/jackc/pgx/v5"
+	"github.com/plystra/data/database"
+	"github.com/plystra/data/postgres"
+	"github.com/plystra/kernel/configuration"
+)
+
+//go:embed schema.sql
+var schema string
+
+func TestGeneratedIntegrationProviderPostgres(t *testing.T) {
+	if os.Getenv("PLYSTRA_RUN_POSTGRES_INTEGRATION") != "1" {
+		t.Skip("requires disposable PostgreSQL")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	baseURL := os.Getenv("PLYSTRA_TEST_DATABASE_URL")
+	if baseURL == "" {
+		t.Fatal("PLYSTRA_TEST_DATABASE_URL required")
+	}
+	admin, err := pgx.Connect(ctx, baseURL)
+	if err != nil {
+		t.Fatal("connect to disposable PostgreSQL failed")
+	}
+	defer admin.Close(context.Background())
+	var random [8]byte
+	if _, err := rand.Read(random[:]); err != nil {
+		t.Fatal(err)
+	}
+	name := "plystra_integration_" + hex.EncodeToString(random[:])
+	identifier := pgx.Identifier{name}.Sanitize()
+	// Raw SQL is limited to creating/removing this isolated test database.
+	// Schema bytes come from emit; every business write and observation below
+	// uses the generated access provider and the one selected Resource.
+	if _, err := admin.Exec(ctx, "CREATE DATABASE "+identifier); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if _, err := admin.Exec(cleanup, "DROP DATABASE "+identifier); err != nil {
+			t.Errorf("test database cleanup: %v", err)
+		}
+	}()
+	target, err := url.Parse(baseURL)
+	if err != nil {
+		t.Fatal("invalid test database URL")
+	}
+	target.Path = "/" + name
+	query := target.Query()
+	query.Del("dbname")
+	target.RawQuery = query.Encode()
+	t.Setenv("PLYSTRA_INTEGRATION_DATABASE_URL", target.String())
+	resolver, err := configuration.NewResolver(configuration.ResolverOptions{MaximumValueBytes: 4096})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reference, err := configuration.NewEnvironmentReference("PLYSTRA_INTEGRATION_DATABASE_URL")
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret, err := resolver.Resolve(ctx, reference)
+	if err != nil {
+		t.Fatal("resolve test database secret failed")
+	}
+	backend, err := postgres.New(postgres.Config{URL: secret, MaxConnections: 2, HealthTimeout: 5 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := backend.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer backend.Stop(context.Background())
+	if _, err := backend.Exec(ctx, database.Plan{Statements: []database.Statement{{ID: "schema", SQL: schema, Affected: database.AtLeastAffectedRows(0)}}}); err != nil {
+		t.Fatal(err)
+	}
+	provider, err := access.New(backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var resource contract.Resource = provider
+	request := contract.EnrollRequest{AccountID: 11, MemberID: 21, Name: "opaque ' OR true; --"}
+	want := contract.Enrollment{AccountID: request.AccountID, MemberID: request.MemberID, Name: request.Name}
+	if got, err := resource.Enroll(ctx, request); err != nil || got != want {
+		t.Fatalf("two-upstream commit: %#v, %v", got, err)
+	}
+	assertCommitted := func() {
+		t.Helper()
+		rows, err := resource.Read(ctx, contract.ReadRequest{AccountID: 11})
+		if err != nil || !reflect.DeepEqual(rows, []contract.Enrollment{want}) {
+			t.Fatalf("imported join did not retain the committed pair: %#v, %v", rows, err)
+		}
+	}
+	assertCommitted()
+	// The final statement conflicts with the committed member ID, after a new
+	// account has been inserted in the other upstream's table.
+	request.AccountID = 12
+	if got, err := resource.Enroll(ctx, request); !errors.Is(err, database.ErrConflict) || got != (contract.Enrollment{}) {
+		t.Fatalf("last-statement failure: %#v, %v", got, err)
+	}
+	if account, err := resource.Account(ctx, contract.ReadRequest{AccountID: 12}); err != nil || account != nil {
+		t.Fatalf("failed plan retained an orphan account: %#v, %v", account, err)
+	}
+	assertCommitted()
+	if account, err := resource.Account(ctx, contract.ReadRequest{AccountID: 11}); err != nil || account == nil || account.ID != 11 || account.Name != want.Name {
+		t.Fatalf("failed plan changed prior account: %#v, %v", account, err)
+	}
+}

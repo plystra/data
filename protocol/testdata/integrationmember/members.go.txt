@@ -1,0 +1,12 @@
+package members
+
+import "github.com/plystra/data/declaration"
+
+//plystra:data members.store/v1
+var Store = declaration.Member[declaration.NoAccess]{
+	Namespace: "members",
+	Tables: []declaration.Table{{ID: "members",
+		Columns:     []declaration.Column{{ID: "id", Type: "int64"}, {ID: "account", Type: "int64"}},
+		Constraints: []declaration.Constraint{{ID: "pk-members", Kind: "primary-key", Columns: []string{"id"}}},
+	}},
+}
