@@ -222,6 +222,11 @@ Projections, ordering, limit, offset, and cross-Resource references are
 validated before lowering. Analysis checks scalar types across local and
 imported predicate columns, literals, and named parameters before backend
 selection; PostgreSQL lowering repeats the check before emitting SQL.
+Ordinary `Ordering.Column` names a source column, even when a projected output
+has the same name. Without joins, lowering qualifies a shadowed source column
+with its table name so PostgreSQL cannot sort by a different output value.
+Queries without that collision retain their SQL form. Grouped ordering continues
+to name projected outputs under the separate grouped-query rules.
 `SELECT` queries can declare ordered `INNER` and `LEFT` equality joins through
 `Query.Joins`. Each join names one table and compares a column on an already
 introduced table with a column on the new table using explicit `ColumnRef`

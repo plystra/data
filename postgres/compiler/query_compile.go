@@ -248,7 +248,17 @@ func compileSelect(owner, tableMember SchemaMember, table declaration.Table, que
 			if item.Direction == declaration.OrderingDescending {
 				direction = "DESC"
 			}
-			ordering[index] = columnSQL(introduced.alias, item.Column) + " " + direction
+			orderingAlias := introduced.alias
+			if orderingAlias == "" {
+				for _, projection := range query.Projection {
+					if projection.Alias == item.Column && projection.Column != item.Column {
+						// ORDER BY otherwise resolves the output name before the source column.
+						orderingAlias = introduced.table.ID
+						break
+					}
+				}
+			}
+			ordering[index] = columnSQL(orderingAlias, item.Column) + " " + direction
 		}
 		sql.WriteString(" ORDER BY ")
 		sql.WriteString(strings.Join(ordering, ", "))
