@@ -466,7 +466,11 @@ identities, and active Resource assignments, requires migration
 SQL bytes to match their accepted compiled artifact digests, rejects migration
 metadata on other artifacts, and checks identity, output digest, paths,
 ownership, byte digests, and manifest consistency before any caller installs
-output. Frames are limited to
+output. Each plan artifact must decode as exactly one closed JSON document
+matching the accepted plan metadata. Unknown fields, malformed scalar payloads
+and trailing JSON or garbage are rejected even if every byte and manifest digest
+has been recomputed.
+Frames are limited to
 16 MiB, with at most 4,096 artifacts, 4 MiB per artifact, and 512 bytes per
 artifact path. The compiler does not read source files or write generated files
 during emit.

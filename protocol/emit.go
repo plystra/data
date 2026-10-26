@@ -493,7 +493,9 @@ func validateManifests(request EmitRequest, artifacts []StagedArtifact, migratio
 				metadata, exists := planMetadata[artifact.Path]
 				var encoded PlanMetadata
 				if artifact.Plan != nil {
-					_ = decodeRequest(artifact.Bytes, &encoded)
+					if err := decodeRequest(artifact.Bytes, &encoded); err != nil {
+						return fmt.Errorf("invalid staged plan: %w", err)
+					}
 				}
 				if !exists || len(artifact.OwningMembers) != 1 || artifact.OwningMembers[0] != owner || artifact.Migration != nil || artifact.Query != nil || artifact.Plan == nil || !reflect.DeepEqual(*artifact.Plan, metadata) || !reflect.DeepEqual(encoded, metadata) {
 					return fmt.Errorf("Resource %s has invalid plan artifact ownership or metadata", resource)

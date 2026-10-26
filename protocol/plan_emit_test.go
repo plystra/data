@@ -1,7 +1,9 @@
 package protocol_test
 
 import (
+	"bytes"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/plystra/data/analyzer"
@@ -81,5 +83,93 @@ func TestEmitBindsAtomicPlanInputsResultsAndMutationAssertions(t *testing.T) {
 		if err := protocol.ValidateEmitResponse(request, response); err == nil {
 			t.Fatal("rehashing changed plan bindings or assertions bypassed accepted intent")
 		}
+	}
+}
+
+func TestEmitValidatesCompletePlanArtifactJSON(t *testing.T) {
+	request := literalPlanEmitRequest(t, declaration.Timestamp("0000-01-01T00:00:00+01:00"))
+	base := protocol.HandleEmit(request)
+	if base.Status != protocol.StatusSucceeded {
+		t.Fatal(base.Diagnostics)
+	}
+	for _, test := range []struct {
+		name  string
+		edit  func([]byte) []byte
+		valid bool
+	}{
+		{"unchanged", func(data []byte) []byte { return data }, true},
+		{"whitespace", func(data []byte) []byte { return append(data, '\n', '\t') }, true},
+		{"second document", func(data []byte) []byte { return append(data, []byte(` {"extra":true}`)...) }, false},
+		{"trailing garbage", func(data []byte) []byte { return append(data, []byte(` invalid`)...) }, false},
+		{"unknown plan field", func(data []byte) []byte {
+			return append(bytes.TrimSuffix(bytes.TrimSpace(data), []byte("}")), []byte(`,"unknown":true}`)...)
+		}, false},
+		{"unknown statement field", func(data []byte) []byte {
+			return bytes.Replace(data, []byte(`"query":`), []byte(`"unknown":true,"query":`), 1)
+		}, false},
+		{"unknown argument field", func(data []byte) []byte {
+			return bytes.Replace(data, []byte(`"Kind":`), []byte(`"unknown":true,"Kind":`), 1)
+		}, false},
+		{"invalid timestamp component", func(data []byte) []byte {
+			return bytes.Replace(data, []byte(`"nanoseconds":0`), []byte(`"nanoseconds":-1`), 1)
+		}, false},
+		{"unknown timestamp component", func(data []byte) []byte {
+			return bytes.Replace(data, []byte(`"nanoseconds":0`), []byte(`"nanoseconds":0,"unknown":true`), 1)
+		}, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			response := cloneEmitResponse(base)
+			var path, digest string
+			for i := range response.Output.Artifacts {
+				artifact := &response.Output.Artifacts[i]
+				if artifact.Plan != nil {
+					artifact.Bytes = test.edit(append([]byte(nil), artifact.Bytes...))
+					artifact.Digest = postgres.DigestSQL(string(artifact.Bytes))
+					path, digest = artifact.Path, artifact.Digest
+				}
+			}
+			if path == "" {
+				t.Fatal("missing plan artifact")
+			}
+			linked := false
+			for i := range response.Output.Artifacts {
+				artifact := &response.Output.Artifacts[i]
+				if !strings.HasSuffix(artifact.Path, "/manifest.json") {
+					continue
+				}
+				var manifest map[string]json.RawMessage
+				if err := json.Unmarshal(artifact.Bytes, &manifest); err != nil {
+					t.Fatal(err)
+				}
+				var entries []map[string]json.RawMessage
+				if err := json.Unmarshal(manifest["artifacts"], &entries); err != nil {
+					t.Fatal(err)
+				}
+				for _, entry := range entries {
+					var entryPath string
+					if err := json.Unmarshal(entry["path"], &entryPath); err != nil {
+						t.Fatal(err)
+					}
+					if entryPath == path {
+						entry["digest"], _ = json.Marshal(digest)
+						linked = true
+					}
+				}
+				manifest["artifacts"], _ = json.Marshal(entries)
+				artifact.Bytes, _ = json.Marshal(manifest)
+				artifact.Digest = postgres.DigestSQL(string(artifact.Bytes))
+			}
+			if !linked {
+				t.Fatal("missing manifest entry")
+			}
+			refreshEmitOutputDigest(t, &response)
+			err := protocol.ValidateEmitResponse(request, response)
+			if test.valid && err != nil {
+				t.Fatal(err)
+			}
+			if !test.valid && (err == nil || !strings.Contains(err.Error(), "invalid staged plan")) {
+				t.Fatalf("malformed plan reached acceptance or failed for unrelated evidence: %v", err)
+			}
+		})
 	}
 }

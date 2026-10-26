@@ -20,7 +20,7 @@ import (
 func TestInvokeSelectedEmitterValidatesProcessAndArtifacts(t *testing.T) {
 	fixture := filepath.Join(t.TempDir(), "main.go")
 	if err := os.WriteFile(fixture, []byte(`package main
-import("os";"github.com/plystra/data/protocol")
+import("os";"bytes";"strings";"encoding/json";"crypto/sha256";"encoding/hex";"github.com/plystra/data/protocol";"github.com/plystra/data/postgres/compiler")
 func main(){
  mode:=os.Getenv("PLYSTRA_DATA_EMIT_TEST_MODE")
  if mode=="nonzero"{os.Exit(7)}
@@ -30,6 +30,25 @@ func main(){
  response:=protocol.HandleEmit(request)
  if mode=="identity"{response.RequestID="another"}
  if mode=="tamper"{response.Output.Artifacts[0].Bytes=[]byte("changed")}
+ if mode=="plan-trailing"||mode=="plan-unknown"{
+  var before,after string
+  for i:=range response.Output.Artifacts{
+   artifact:=&response.Output.Artifacts[i]
+   if artifact.Plan==nil{continue}
+   before=artifact.Digest
+   if mode=="plan-trailing"{artifact.Bytes=append(artifact.Bytes,[]byte(" {}")...)}else{artifact.Bytes=append(bytes.TrimSuffix(bytes.TrimSpace(artifact.Bytes),[]byte("}")),[]byte(",\"unknown\":true}")...)}
+   artifact.Digest=compiler.DigestSQL(string(artifact.Bytes));after=artifact.Digest
+  }
+  if before==""||before==after{os.Exit(10)}
+  for i:=range response.Output.Artifacts{
+   artifact:=&response.Output.Artifacts[i]
+   if !strings.HasSuffix(artifact.Path,"/manifest.json"){continue}
+   artifact.Bytes=bytes.Replace(artifact.Bytes,[]byte(before),[]byte(after),1)
+   artifact.Digest=compiler.DigestSQL(string(artifact.Bytes))
+  }
+  encoded,err:=json.Marshal(response.Output.Artifacts);if err!=nil{os.Exit(11)}
+  sum:=sha256.Sum256(append([]byte("plystra.data.emit-output/v1\x00"),encoded...));response.OutputDigest="sha256:"+hex.EncodeToString(sum[:])
+ }
  if mode=="stderr"{os.Stderr.Write([]byte("unexpected diagnostic"))}
  if protocol.WriteFrame(os.Stdout,response)!=nil{os.Exit(9)}
  if mode=="trailing"{os.Stdout.Write([]byte("extra"))}
@@ -56,6 +75,7 @@ func main(){
 	}{
 		{"valid", nil}, {"malformed", ErrCompilerResponse}, {"trailing", ErrCompilerResponse},
 		{"identity", ErrCompilerResponse}, {"tamper", ErrCompilerResponse},
+		{"plan-trailing", ErrCompilerResponse}, {"plan-unknown", ErrCompilerResponse},
 		{"nonzero", ErrCompilerInvocation}, {"stderr", ErrCompilerInvocation},
 	} {
 		t.Run(test.mode, func(t *testing.T) {
@@ -83,7 +103,13 @@ func main(){
 
 func emitterProcessRequest(t *testing.T) protocol.EmitRequest {
 	t.Helper()
-	model, err := (declaration.Member[declaration.NoAccess]{Namespace: "audit"}).Normalize()
+	model, err := (declaration.Member[declaration.NoAccess]{Namespace: "audit",
+		Tables: []declaration.Table{{ID: "records", Columns: []declaration.Column{{ID: "id", Type: declaration.TypeInt64}}}},
+		Queries: []declaration.Query{{ID: "read", Operation: declaration.OperationSelect, Table: declaration.Ref{Symbol: "records"},
+			Projection: []declaration.Projection{{Column: "id"}}, Results: []declaration.ResultField{{ID: "id", Source: "id", Type: declaration.TypeInt64}},
+		}},
+		Plans: []declaration.Plan{{ID: "read-plan", Statements: []declaration.PlanStatement{{ID: "read", Query: declaration.Ref{Symbol: "read"}, Cardinality: declaration.CardinalityMany}}}},
+	}).Normalize()
 	if err != nil {
 		t.Fatal(err)
 	}
