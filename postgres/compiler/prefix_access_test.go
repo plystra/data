@@ -76,16 +76,21 @@ func TestGeneratedTextPrefixRejectsInvalidSource(t *testing.T) {
 
 func analyzeTextPrefix(t *testing.T, from, to string) (string, protocol.AnalyzeRequest, protocol.AnalyzeResponse) {
 	t.Helper()
+	return analyzeImportedQueryFixture(t, "text-prefix", "example.com/prefixfixture", from, to)
+}
+
+func analyzeImportedQueryFixture(t *testing.T, fixture, modulePath, from, to string) (string, protocol.AnalyzeRequest, protocol.AnalyzeResponse) {
+	t.Helper()
 	directory := t.TempDir()
 	repository, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeAggregateFile(t, directory, "go.mod", []byte(fmt.Sprintf("module example.com/prefixfixture\n\ngo 1.26\n\nrequire github.com/plystra/data v0.0.0\n\nreplace github.com/plystra/data => %q\n", filepath.ToSlash(repository))))
-	writeAggregateFile(t, directory, "plystra.yaml", []byte("project: prefixfixture\n"))
+	writeAggregateFile(t, directory, "go.mod", []byte(fmt.Sprintf("module %s\n\ngo 1.26\n\nrequire github.com/plystra/data v0.0.0\n\nreplace github.com/plystra/data => %q\n", modulePath, filepath.ToSlash(repository))))
+	writeAggregateFile(t, directory, "plystra.yaml", []byte("project: "+filepath.Base(modulePath)+"\n"))
 	changed := false
 	for _, file := range []struct{ source, target string }{{"contract.go.txt", "contract/contract.go"}, {"members.go.txt", "model/members.go"}} {
-		source, err := os.ReadFile(filepath.Join("testdata", "text-prefix", file.source))
+		source, err := os.ReadFile(filepath.Join("testdata", fixture, file.source))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -96,7 +101,7 @@ func analyzeTextPrefix(t *testing.T, from, to string) (string, protocol.AnalyzeR
 		writeAggregateFile(t, directory, file.target, source)
 	}
 	if from != "" && !changed {
-		t.Fatal("prefix rejection did not change source")
+		t.Fatal("query fixture rejection did not change source")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
@@ -105,7 +110,7 @@ func analyzeTextPrefix(t *testing.T, from, to string) (string, protocol.AnalyzeR
 		t.Fatal(err)
 	}
 	request := protocol.AnalyzeRequest{
-		Schema: protocol.AnalyzeSchema, Phase: protocol.AnalyzePhase, RequestID: "text-prefix",
+		Schema: protocol.AnalyzeSchema, Phase: protocol.AnalyzePhase, RequestID: fixture,
 		Compiler: protocol.CompilerIdentity{
 			ModulePath: protocol.ModulePath, ModuleVersion: "v0.0.0-test", ModuleChecksum: "h1:" + base64.StdEncoding.EncodeToString(make([]byte, 32)),
 			ManifestDigest: "sha256:" + strings.Repeat("2", 64), CommandImportPath: protocol.CommandImportPath,
@@ -122,7 +127,7 @@ func analyzeTextPrefix(t *testing.T, from, to string) (string, protocol.AnalyzeR
 		t.Fatal(err)
 	}
 	if from == "" && (response.Status != protocol.StatusSucceeded || len(response.Output.Roots) != 2) {
-		t.Fatalf("prefix source rejected: %#v", response.Diagnostics)
+		t.Fatalf("query fixture source rejected: %#v", response.Diagnostics)
 	}
 	return directory, request, response
 }

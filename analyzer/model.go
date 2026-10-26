@@ -551,6 +551,12 @@ func (d modelDecoder) queries(value ast.Expr) ([]declaration.Query, error) {
 			}
 			query.Operation = declaration.OperationKind(value)
 		}
+		if field, ok := fields["Distinct"]; ok {
+			query.Distinct, err = d.bool(field)
+			if err != nil {
+				return nil, err
+			}
+		}
 		if field, ok := fields["Table"]; ok {
 			query.Table, err = d.ref(field)
 			if err != nil {

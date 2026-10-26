@@ -257,6 +257,20 @@ has the same name. Without joins, lowering qualifies a shadowed source column
 with its table name so PostgreSQL cannot sort by a different output value.
 Queries without that collision retain their SQL form. Grouped ordering continues
 to name projected outputs under the separate grouped-query rules.
+`Query.Distinct: true` is SELECT-only and removes duplicate complete projected
+rows before ordering, limit and offset. It uses PostgreSQL's equality and NULL
+semantics: repeated NULL outputs collapse, while NULL and empty text differ.
+Joining several matching rows can therefore return one projected record without
+shrinking a page after generation. Projecting a joined value keeps rows whose
+complete outputs differ. For an ordinary explicitly projected DISTINCT query,
+each ordering source column must also be projected; aliases do not change that
+source-column rule. Grouped ordering retains its existing output-name rules.
+DISTINCT applies to final aggregate output rows and does not deduplicate
+aggregate inputs or express `COUNT(DISTINCT ...)` or `DISTINCT ON`.
+Logical `SELECT DISTINCT *` remains supported without typed access or plan
+acceptance; joined queries project only the base table's columns and can order
+only by those columns. False is omitted from model JSON and query metadata;
+existing queries retain their SQL and digest form.
 `SELECT` queries can declare ordered `INNER` and `LEFT` equality joins through
 `Query.Joins`. Each join names one table and compares a column on an already
 introduced table with a column on the new table using explicit `ColumnRef`
@@ -897,6 +911,22 @@ delimiter-aware subtree paging with explicit scope and anchor predicates,
 literal special characters, Unicode, empty versus NULL text, imported tables,
 LEFT JOIN filters and scoped UPDATE/DELETE affected rows. This is a generic
 text operation; it does not implement AuthZ authority or a tree data model.
+
+DISTINCT acceptance stages real sources, validates framed analysis/emission,
+and builds the generated public Resource provider:
+
+```powershell
+go test ./postgres/compiler -run '^(TestCompileQueriesDistinct|TestDistinctOrderingUsesProjectedSources|TestDistinctRejectsMutationAndUnprojectedOrdering|TestDistinctComposesWithStarAndAggregates|TestDistinctStarRejectsJoinedOrdering|TestGeneratedDistinctBuildsFromSource|TestGeneratedDistinctRejectsInvalidSource)$' -count=1
+go test ./protocol ./cmd/plystra-data-compiler -run '^(TestEmitDistinctMetadataAndTamperValidation|TestCompilerCommandValidatesDistinct)$' -count=1
+```
+
+`TestGeneratedDistinctPostgres` uses the same integration configuration and
+runs only its named generated consumer normally and with race instrumentation.
+It verifies duplicate elimination before cursor and fixed limit/offset pages,
+whole-row distinction across imported joins, NULL versus empty text, unchanged
+aggregate input counts, all three result cardinalities, and atomic-plan output.
+This is generic relational intent; application scope and authority remain
+explicit application predicates.
 
 The imported-plan fixture stages authored Go sources, validates framed analysis
 and emission, and builds both generated providers:

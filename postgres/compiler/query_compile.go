@@ -158,7 +158,11 @@ func compileSelect(owner, tableMember SchemaMember, table declaration.Table, que
 		return "", err
 	}
 	var sql strings.Builder
-	sql.WriteString(queryHeader(owner, query, "SELECT "+columns+" FROM "+quoteIdentifier(tableMember.Model.Namespace)+"."+quoteIdentifier(table.ID)))
+	keyword := "SELECT"
+	if query.Distinct {
+		keyword += " DISTINCT"
+	}
+	sql.WriteString(queryHeader(owner, query, keyword+" "+columns+" FROM "+quoteIdentifier(tableMember.Model.Namespace)+"."+quoteIdentifier(table.ID)))
 	if joins != "" {
 		sql.WriteString(" AS ")
 		sql.WriteString(quoteIdentifier("t0"))

@@ -79,6 +79,7 @@ type StagedArtifact struct {
 type QueryMetadata struct {
 	ID             string                    `json:"id"`
 	Operation      declaration.OperationKind `json:"operation"`
+	Distinct       bool                      `json:"distinct,omitempty"`
 	Parameters     []declaration.Parameter   `json:"parameters"`
 	Projection     []declaration.Projection  `json:"projection"`
 	GroupBy        []declaration.ColumnRef   `json:"group_by"`
@@ -908,6 +909,7 @@ func safePath(value string) bool {
 func metadataForQuery(query declaration.Query) QueryMetadata {
 	metadata := QueryMetadata{
 		ID: query.ID, Operation: query.Operation,
+		Distinct:       query.Distinct,
 		LimitParameter: query.LimitParameter,
 		Parameters:     append([]declaration.Parameter{}, query.Parameters...),
 		Projection:     append([]declaration.Projection{}, query.Projection...),

@@ -216,6 +216,7 @@ type Query struct {
 	Method         string        `json:"method,omitempty"`
 	Cardinality    Cardinality   `json:"cardinality,omitempty"`
 	Operation      OperationKind `json:"operation"`
+	Distinct       bool          `json:"distinct,omitempty"`
 	Table          Ref           `json:"table"`
 	Joins          []Join        `json:"joins,omitempty"`
 	Parameters     []Parameter   `json:"parameters,omitempty"`
@@ -874,6 +875,9 @@ func validateQuery(query Query, imports map[string]struct{}, tables map[string]T
 	if !validSymbol(query.ID) || !validOperation(query.Operation) || query.Table.Symbol == "" {
 		return fmt.Errorf("%w: query %q", ErrInvalidSchema, query.ID)
 	}
+	if query.Distinct && query.Operation != OperationSelect {
+		return fmt.Errorf("%w: DISTINCT requires SELECT", ErrInvalidSchema)
+	}
 	if query.Method != "" {
 		outputs := query.Projection
 		if query.Operation != OperationSelect {
@@ -1254,6 +1258,18 @@ func validateQuery(query Query, imports map[string]struct{}, tables map[string]T
 			}
 			if _, exists := introduced[refKey(ordering.Table)]; !exists {
 				return fmt.Errorf("%w: query ordering table %q", ErrReference, ordering.Table.Symbol)
+			}
+		}
+		if query.Distinct {
+			projected := len(query.Projection) == 0 && (ordering.Table == (Ref{}) || ordering.Table == query.Table)
+			for _, projection := range query.Projection {
+				if projection.Aggregate == "" && sameColumnRef(ColumnRef{Table: projection.Table, Column: projection.Column}, ColumnRef{Table: ordering.Table, Column: ordering.Column}, query.Table) {
+					projected = true
+					break
+				}
+			}
+			if !projected {
+				return fmt.Errorf("%w: DISTINCT ordering column %q must be projected", ErrUnsupported, ordering.Column)
 			}
 		}
 	}

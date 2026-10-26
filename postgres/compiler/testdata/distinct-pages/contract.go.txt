@@ -1,0 +1,41 @@
+package contract
+
+import "context"
+
+//plystra:resource pages.access/v1
+type Resource interface {
+	List(context.Context, Page) ([]Row, error)
+	ByLink(context.Context, Page) ([]LinkRow, error)
+	Window(context.Context, Empty) ([]Row, error)
+	Labels(context.Context, Empty) ([]Label, error)
+	GroupPaths(context.Context, Empty) ([]Group, error)
+	Count(context.Context, Empty) (Total, error)
+	One(context.Context, Key) (Row, error)
+	Find(context.Context, Key) (*Row, error)
+	Plan(context.Context, Key) (Row, error)
+}
+
+type Page struct {
+	Space    string
+	Root     string
+	Prefix   string
+	After    int64
+	PageSize int64
+}
+type Key struct{ ID int64 }
+type Empty struct{}
+type Row struct {
+	ID    int64
+	Title *string
+}
+type LinkRow struct {
+	ID    int64
+	Title *string
+	Path  string
+}
+type Label struct{ Title *string }
+type Group struct {
+	Path  string
+	Total int64
+}
+type Total struct{ Total int64 }

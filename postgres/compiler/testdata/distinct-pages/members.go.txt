@@ -1,0 +1,106 @@
+package model
+
+import (
+	"example.com/distinctfixture/contract"
+	"github.com/plystra/data/declaration"
+)
+
+//plystra:data pages.member/v1
+var Pages = declaration.Member[contract.Resource]{Namespace: "pages", Imports: []string{"catalog.member/v1"},
+	Queries: []declaration.Query{
+		{ID: "list", Method: "List", Cardinality: "many", Operation: "select", Distinct: true,
+			Table: declaration.Ref{Member: "catalog.member/v1", Symbol: "records"},
+			Joins: []declaration.Join{{Kind: "inner", Table: declaration.Ref{Member: "catalog.member/v1", Symbol: "links"}, On: declaration.JoinCondition{
+				Left: declaration.ColumnRef{Table: declaration.Ref{Member: "catalog.member/v1", Symbol: "records"}, Column: "id"}, Right: declaration.ColumnRef{Table: declaration.Ref{Member: "catalog.member/v1", Symbol: "links"}, Column: "record-id"},
+			}}},
+			Parameters: []declaration.Parameter{{ID: "space", GoField: "Space", Type: "string"}, {ID: "root", GoField: "Root", Type: "string"}, {ID: "prefix", GoField: "Prefix", Type: "string"}, {ID: "after", GoField: "After", Type: "int64"}, {ID: "size", GoField: "PageSize", Type: "int64"}},
+			Projection: []declaration.Projection{{Column: "id"}, {Column: "title"}},
+			Results:    []declaration.ResultField{{ID: "id", Source: "id", GoField: "ID", Type: "int64"}, {ID: "title", Source: "title", GoField: "Title", Type: "string", Nullable: true}},
+			Predicate: declaration.Predicate{Kind: "and", Items: []declaration.Predicate{
+				{Kind: "equal", Left: declaration.ColumnRef{Column: "space"}, Value: declaration.Value{Kind: "string", Set: true, Parameter: "space"}},
+				{Kind: "greater", Left: declaration.ColumnRef{Column: "id"}, Value: declaration.Value{Kind: "int64", Set: true, Parameter: "after"}},
+				{Kind: "or", Items: []declaration.Predicate{
+					{Kind: "equal", Left: declaration.ColumnRef{Table: declaration.Ref{Member: "catalog.member/v1", Symbol: "links"}, Column: "path"}, Value: declaration.Value{Kind: "string", Set: true, Parameter: "root"}},
+					{Kind: "starts-with", Left: declaration.ColumnRef{Table: declaration.Ref{Member: "catalog.member/v1", Symbol: "links"}, Column: "path"}, Value: declaration.Value{Kind: "string", Set: true, Parameter: "prefix"}},
+				}},
+			}},
+			Ordering: []declaration.Ordering{{Column: "id", Direction: "asc"}}, LimitParameter: "size",
+		},
+		{ID: "by-link", Method: "ByLink", Cardinality: "many", Operation: "select", Distinct: true,
+			Table: declaration.Ref{Member: "catalog.member/v1", Symbol: "records"},
+			Joins: []declaration.Join{{Kind: "inner", Table: declaration.Ref{Member: "catalog.member/v1", Symbol: "links"}, On: declaration.JoinCondition{
+				Left: declaration.ColumnRef{Table: declaration.Ref{Member: "catalog.member/v1", Symbol: "records"}, Column: "id"}, Right: declaration.ColumnRef{Table: declaration.Ref{Member: "catalog.member/v1", Symbol: "links"}, Column: "record-id"},
+			}}},
+			Parameters: []declaration.Parameter{{ID: "space", GoField: "Space", Type: "string"}, {ID: "root", GoField: "Root", Type: "string"}, {ID: "prefix", GoField: "Prefix", Type: "string"}, {ID: "after", GoField: "After", Type: "int64"}, {ID: "size", GoField: "PageSize", Type: "int64"}},
+			Projection: []declaration.Projection{{Column: "id"}, {Column: "title"}, {Table: declaration.Ref{Member: "catalog.member/v1", Symbol: "links"}, Column: "path"}},
+			Results:    []declaration.ResultField{{ID: "id", Source: "id", GoField: "ID", Type: "int64"}, {ID: "title", Source: "title", GoField: "Title", Type: "string", Nullable: true}, {ID: "path", Source: "path", GoField: "Path", Type: "string"}},
+			Predicate: declaration.Predicate{Kind: "and", Items: []declaration.Predicate{
+				{Kind: "equal", Left: declaration.ColumnRef{Column: "space"}, Value: declaration.Value{Kind: "string", Set: true, Parameter: "space"}},
+				{Kind: "greater", Left: declaration.ColumnRef{Column: "id"}, Value: declaration.Value{Kind: "int64", Set: true, Parameter: "after"}},
+				{Kind: "or", Items: []declaration.Predicate{
+					{Kind: "equal", Left: declaration.ColumnRef{Table: declaration.Ref{Member: "catalog.member/v1", Symbol: "links"}, Column: "path"}, Value: declaration.Value{Kind: "string", Set: true, Parameter: "root"}},
+					{Kind: "starts-with", Left: declaration.ColumnRef{Table: declaration.Ref{Member: "catalog.member/v1", Symbol: "links"}, Column: "path"}, Value: declaration.Value{Kind: "string", Set: true, Parameter: "prefix"}},
+				}},
+			}},
+			Ordering: []declaration.Ordering{{Column: "id", Direction: "asc"}, {Table: declaration.Ref{Member: "catalog.member/v1", Symbol: "links"}, Column: "path", Direction: "asc"}}, LimitParameter: "size",
+		},
+		{ID: "window", Method: "Window", Cardinality: "many", Operation: "select", Distinct: true,
+			Table: declaration.Ref{Member: "catalog.member/v1", Symbol: "records"},
+			Joins: []declaration.Join{{Kind: "inner", Table: declaration.Ref{Member: "catalog.member/v1", Symbol: "links"}, On: declaration.JoinCondition{
+				Left: declaration.ColumnRef{Table: declaration.Ref{Member: "catalog.member/v1", Symbol: "records"}, Column: "id"}, Right: declaration.ColumnRef{Table: declaration.Ref{Member: "catalog.member/v1", Symbol: "links"}, Column: "record-id"},
+			}}},
+			Projection: []declaration.Projection{{Column: "id"}, {Column: "title"}},
+			Results:    []declaration.ResultField{{ID: "id", Source: "id", GoField: "ID", Type: "int64"}, {ID: "title", Source: "title", GoField: "Title", Type: "string", Nullable: true}},
+			Ordering:   []declaration.Ordering{{Column: "id", Direction: "asc"}}, HasLimit: true, Limit: 2, HasOffset: true, Offset: 1,
+		},
+		{ID: "labels", Method: "Labels", Cardinality: "many", Operation: "select", Distinct: true,
+			Table:      declaration.Ref{Member: "catalog.member/v1", Symbol: "records"},
+			Projection: []declaration.Projection{{Column: "title"}},
+			Results:    []declaration.ResultField{{ID: "title", Source: "title", GoField: "Title", Type: "string", Nullable: true}},
+			Ordering:   []declaration.Ordering{{Column: "title", Direction: "asc"}}, HasLimit: true, Limit: 20,
+		},
+		{ID: "group-paths", Method: "GroupPaths", Cardinality: "many", Operation: "select", Distinct: true,
+			Table:      declaration.Ref{Member: "catalog.member/v1", Symbol: "links"},
+			Projection: []declaration.Projection{{Column: "path"}, {Aggregate: "count", Alias: "total"}},
+			Results:    []declaration.ResultField{{ID: "path", Source: "path", GoField: "Path", Type: "string"}, {ID: "total", Source: "total", GoField: "Total", Type: "int64"}},
+			GroupBy:    []declaration.ColumnRef{{Column: "path"}}, Ordering: []declaration.Ordering{{Column: "path", Direction: "asc"}},
+		},
+		{ID: "count", Method: "Count", Cardinality: "exactly_one", Operation: "select", Distinct: true,
+			Table:      declaration.Ref{Member: "catalog.member/v1", Symbol: "records"},
+			Projection: []declaration.Projection{{Aggregate: "count", Alias: "total"}},
+			Results:    []declaration.ResultField{{ID: "total", Source: "total", GoField: "Total", Type: "int64"}},
+		},
+		{ID: "one", Method: "One", Cardinality: "exactly_one", Operation: "select", Distinct: true,
+			Table: declaration.Ref{Member: "catalog.member/v1", Symbol: "records"},
+			Joins: []declaration.Join{{Kind: "left", Table: declaration.Ref{Member: "catalog.member/v1", Symbol: "links"}, On: declaration.JoinCondition{
+				Left: declaration.ColumnRef{Table: declaration.Ref{Member: "catalog.member/v1", Symbol: "records"}, Column: "id"}, Right: declaration.ColumnRef{Table: declaration.Ref{Member: "catalog.member/v1", Symbol: "links"}, Column: "record-id"},
+			}}},
+			Parameters: []declaration.Parameter{{ID: "id", GoField: "ID", Type: "int64"}},
+			Projection: []declaration.Projection{{Column: "id"}, {Column: "title"}},
+			Results:    []declaration.ResultField{{ID: "id", Source: "id", GoField: "ID", Type: "int64"}, {ID: "title", Source: "title", GoField: "Title", Type: "string", Nullable: true}},
+			Predicate:  declaration.Predicate{Kind: "equal", Left: declaration.ColumnRef{Column: "id"}, Value: declaration.Value{Kind: "int64", Set: true, Parameter: "id"}},
+		},
+		{ID: "find", Method: "Find", Cardinality: "zero_or_one", Operation: "select", Distinct: true,
+			Table: declaration.Ref{Member: "catalog.member/v1", Symbol: "records"},
+			Joins: []declaration.Join{{Kind: "left", Table: declaration.Ref{Member: "catalog.member/v1", Symbol: "links"}, On: declaration.JoinCondition{
+				Left: declaration.ColumnRef{Table: declaration.Ref{Member: "catalog.member/v1", Symbol: "records"}, Column: "id"}, Right: declaration.ColumnRef{Table: declaration.Ref{Member: "catalog.member/v1", Symbol: "links"}, Column: "record-id"},
+			}}},
+			Parameters: []declaration.Parameter{{ID: "id", GoField: "ID", Type: "int64"}},
+			Projection: []declaration.Projection{{Column: "id"}, {Column: "title"}},
+			Results:    []declaration.ResultField{{ID: "id", Source: "id", GoField: "ID", Type: "int64"}, {ID: "title", Source: "title", GoField: "Title", Type: "string", Nullable: true}},
+			Predicate:  declaration.Predicate{Kind: "equal", Left: declaration.ColumnRef{Column: "id"}, Value: declaration.Value{Kind: "int64", Set: true, Parameter: "id"}},
+		},
+	},
+	Plans: []declaration.Plan{{ID: "plan", Method: "Plan", Parameters: []declaration.Parameter{{ID: "id", GoField: "ID", Type: "int64"}},
+		Statements: []declaration.PlanStatement{{ID: "read", Query: declaration.Ref{Symbol: "one"}, Cardinality: "exactly_one", Bindings: []declaration.PlanBinding{{Parameter: "id", FromParameter: "id"}}}},
+		Outputs:    []declaration.PlanOutput{{Statement: "read", Result: "id", GoField: "ID"}, {Statement: "read", Result: "title", GoField: "Title"}},
+	}},
+}
+
+//plystra:data catalog.member/v1
+var Catalog = declaration.Member[declaration.NoAccess]{Namespace: "catalog", Tables: []declaration.Table{
+	{ID: "records", Columns: []declaration.Column{{ID: "id", Type: "int64"}, {ID: "space", Type: "string"}, {ID: "title", Type: "string", Nullable: true}}, Constraints: []declaration.Constraint{{ID: "records-pk", Kind: "primary-key", Columns: []string{"id"}}}},
+	{ID: "links", Columns: []declaration.Column{{ID: "record-id", Type: "int64"}, {ID: "path", Type: "string"}}},
+}}
+
+func init() { panic("declaration initialization must not execute") }
