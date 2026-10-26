@@ -1,0 +1,108 @@
+//go:build integration
+
+package checks_test
+
+import (
+	"context"
+	_ "embed"
+	"encoding/json"
+	"reflect"
+	"testing"
+	"time"
+
+	"example.com/aggregatefixture/contract"
+	access "example.com/aggregatefixture/dataaccess/database.primary/providers/rollups.member/v1"
+	"github.com/plystra/data/database"
+	"github.com/plystra/data/postgres"
+	"github.com/plystra/kernel/configuration"
+)
+
+//go:embed seed.json
+var seed []byte
+
+func TestGeneratedAggregateAccess(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	resolver, err := configuration.NewResolver(configuration.ResolverOptions{MaximumValueBytes: 4096})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reference, err := configuration.NewEnvironmentReference("PLYSTRA_CHECK_DATABASE_URL")
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret, err := resolver.Resolve(ctx, reference)
+	if err != nil {
+		t.Fatal("resolve test database secret failed")
+	}
+	backend, err := postgres.New(postgres.Config{URL: secret, MaxConnections: 2, HealthTimeout: 5 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := backend.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer backend.Stop(context.Background())
+	provider, err := access.New(backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var resource contract.Resource = provider
+	summary, err := resource.Summary(ctx, contract.Empty{})
+	if err != nil || !reflect.DeepEqual(summary, contract.Summary{}) {
+		t.Fatalf("empty aggregate must return one row with zero counts and NULL extrema/sum: %#v, %v", summary, err)
+	}
+	for name, method := range map[string]func(context.Context, contract.Request) ([]contract.Row, error){
+		"groups": resource.Groups, "page": resource.Page,
+	} {
+		rows, err := method(ctx, contract.Request{})
+		if err != nil || len(rows) != 0 {
+			t.Fatalf("empty %s: %#v, %v", name, rows, err)
+		}
+	}
+	var plan database.Plan
+	if err := json.Unmarshal(seed, &plan); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := backend.Exec(ctx, plan); err != nil {
+		t.Fatal("compiled setup inserts failed", err)
+	}
+	wantSummary := contract.Summary{Rows: 8, Matched: 7, Scores: 5, Minimum: ptr(int64(0)), Maximum: ptr(int64(30)), Amount: ptr(15.0)}
+	summary, err = resource.Summary(ctx, contract.Empty{})
+	if err != nil || !reflect.DeepEqual(summary, wantSummary) {
+		t.Fatalf("summary: %#v, %v; want %#v", summary, err, wantSummary)
+	}
+	want := []contract.Row{
+		{Bucket: "a", Region: ptr("North"), Rows: 3, Matched: 3, Scores: 3, Minimum: ptr(int64(10)), Maximum: ptr(int64(30)), Amount: ptr(5.0)},
+		{Bucket: "b", Region: ptr("East"), Rows: 1, Matched: 1},
+		{Bucket: "b", Rows: 1},
+		{Bucket: "c", Region: ptr("East"), Rows: 1, Matched: 1},
+		{Bucket: "d", Region: ptr("West"), Rows: 1, Matched: 1, Scores: 1, Minimum: ptr(int64(0)), Maximum: ptr(int64(0)), Amount: ptr(0.0)},
+		{Bucket: "e", Region: ptr("West"), Rows: 1, Matched: 1, Scores: 1, Minimum: ptr(int64(5)), Maximum: ptr(int64(5)), Amount: ptr(10.0)},
+	}
+	for _, test := range []struct {
+		name         string
+		request      contract.Request
+		groups, page []contract.Row
+	}{
+		{"all", contract.Request{}, want, want[1:3]},
+		{"minimum count", contract.Request{Minimum: 3}, want[:1], nil},
+		{"sum threshold with NULL", contract.Request{Threshold: 6}, []contract.Row{want[1], want[2], want[3], want[5]}, want[2:4]},
+		{"no qualifying group", contract.Request{Minimum: 4}, nil, nil},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			for _, method := range []struct {
+				name string
+				call func(context.Context, contract.Request) ([]contract.Row, error)
+				want []contract.Row
+			}{{"groups", resource.Groups, test.groups}, {"page", resource.Page, test.page}} {
+				rows, err := method.call(ctx, test.request)
+				if err != nil || len(rows) != len(method.want) || (len(rows) > 0 && !reflect.DeepEqual(rows, method.want)) {
+					t.Fatalf("%s: %#v, %v; want %#v", method.name, rows, err, method.want)
+				}
+			}
+		})
+	}
+}
+
+func ptr[T any](value T) *T { return &value }

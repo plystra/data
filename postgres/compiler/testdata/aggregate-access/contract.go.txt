@@ -1,0 +1,37 @@
+package contract
+
+import "context"
+
+//plystra:resource rollups.access/v1
+type Resource interface {
+	Summary(context.Context, Empty) (Summary, error)
+	Groups(context.Context, Request) ([]Row, error)
+	Page(context.Context, Request) ([]Row, error)
+}
+
+type Empty struct{}
+
+type Request struct {
+	Minimum   int64
+	Threshold float64
+}
+
+type Summary struct {
+	Rows    int64
+	Matched int64
+	Scores  int64
+	Minimum *int64
+	Maximum *int64
+	Amount  *float64
+}
+
+type Row struct {
+	Bucket  string
+	Region  *string
+	Rows    int64
+	Matched int64
+	Scores  int64
+	Minimum *int64
+	Maximum *int64
+	Amount  *float64
+}

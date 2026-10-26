@@ -794,3 +794,21 @@ normal and race consumer checks. Mutation coverage includes all eight scalars,
 nullable results, every result cardinality, affected-row counts, conflict/no-row
 outcomes and rollback after cardinality failure. These checks run only the
 selected consumer tests and never invoke the full local suite.
+
+The aggregate access acceptance fixture stages real authored sources and type
+exports, validates framed analysis/emission, and compiles the emitted provider.
+It rejects wrong nullable result fields, wrong HAVING request types,
+cross-Resource imports and unsupported selected providers before generation:
+
+```powershell
+go test ./postgres/compiler -run '^(TestGeneratedAggregateAccessBuildsFromSource|TestGeneratedAggregateAccessRejectsWrongContracts)$' -count=1
+```
+
+`TestGeneratedAggregateAccessPostgres` (with the same integration environment
+and build tag) calls the generated public Resource in normal and race modes.
+It verifies imported LEFT JOINs, grouped and ungrouped COUNT/MIN/MAX/SUM,
+parameterized HAVING, and pagination ordered by every grouping key. Empty input,
+unmatched joins, matched all-null values and present zero values have separate
+assertions. Schema migrations and seed inserts use public compiler APIs; only
+test database creation/removal uses handwritten SQL. This bounded fixture does
+not establish the complete generated-contract or backend compatibility gate.

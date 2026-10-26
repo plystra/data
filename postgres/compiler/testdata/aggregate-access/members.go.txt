@@ -1,0 +1,144 @@
+package model
+
+import (
+	"example.com/aggregatefixture/contract"
+	"github.com/plystra/data/declaration"
+)
+
+//plystra:data rollups.member/v1
+var Rollups = declaration.Member[contract.Resource]{
+	Namespace: "rollups",
+	Imports:   []string{"metrics.member/v1"},
+	Tables: []declaration.Table{{ID: "records", Columns: []declaration.Column{
+		{ID: "bucket", Type: "string"},
+		{ID: "team-id", Type: "int64"},
+	}}},
+	Queries: []declaration.Query{
+		{
+			ID: "summary", Method: "Summary", Cardinality: "exactly_one",
+			Operation: "select", Table: declaration.Ref{Symbol: "records"},
+			Joins: []declaration.Join{{Kind: "left", Table: declaration.Ref{Member: "metrics.member/v1", Symbol: "teams"},
+				On: declaration.JoinCondition{
+					Left:  declaration.ColumnRef{Table: declaration.Ref{Symbol: "records"}, Column: "team-id"},
+					Right: declaration.ColumnRef{Table: declaration.Ref{Member: "metrics.member/v1", Symbol: "teams"}, Column: "id"},
+				},
+			}},
+			Projection: []declaration.Projection{
+				{Aggregate: "count", Alias: "rows"},
+				{Aggregate: "count", Table: declaration.Ref{Member: "metrics.member/v1", Symbol: "teams"}, Column: "id", Alias: "matched"},
+				{Aggregate: "count", Table: declaration.Ref{Member: "metrics.member/v1", Symbol: "teams"}, Column: "score", Alias: "scores"},
+				{Aggregate: "min", Table: declaration.Ref{Member: "metrics.member/v1", Symbol: "teams"}, Column: "score", Alias: "minimum"},
+				{Aggregate: "max", Table: declaration.Ref{Member: "metrics.member/v1", Symbol: "teams"}, Column: "score", Alias: "maximum"},
+				{Aggregate: "sum", Table: declaration.Ref{Member: "metrics.member/v1", Symbol: "teams"}, Column: "amount", Alias: "amount"},
+			},
+			Results: []declaration.ResultField{
+				{ID: "rows", GoField: "Rows", Source: "rows", Type: "int64"},
+				{ID: "matched", GoField: "Matched", Source: "matched", Type: "int64"},
+				{ID: "scores", GoField: "Scores", Source: "scores", Type: "int64"},
+				{ID: "minimum", GoField: "Minimum", Source: "minimum", Type: "int64", Nullable: true},
+				{ID: "maximum", GoField: "Maximum", Source: "maximum", Type: "int64", Nullable: true},
+				{ID: "amount", GoField: "Amount", Source: "amount", Type: "float64", Nullable: true},
+			},
+		},
+		{
+			ID: "groups", Method: "Groups", Cardinality: "many",
+			Operation: "select", Table: declaration.Ref{Symbol: "records"},
+			Joins: []declaration.Join{{Kind: "left", Table: declaration.Ref{Member: "metrics.member/v1", Symbol: "teams"},
+				On: declaration.JoinCondition{
+					Left:  declaration.ColumnRef{Table: declaration.Ref{Symbol: "records"}, Column: "team-id"},
+					Right: declaration.ColumnRef{Table: declaration.Ref{Member: "metrics.member/v1", Symbol: "teams"}, Column: "id"},
+				},
+			}},
+			Projection: []declaration.Projection{
+				{Column: "bucket", Alias: "bucket"},
+				{Table: declaration.Ref{Member: "metrics.member/v1", Symbol: "teams"}, Column: "region", Alias: "region"},
+				{Aggregate: "count", Alias: "rows"},
+				{Aggregate: "count", Table: declaration.Ref{Member: "metrics.member/v1", Symbol: "teams"}, Column: "id", Alias: "matched"},
+				{Aggregate: "count", Table: declaration.Ref{Member: "metrics.member/v1", Symbol: "teams"}, Column: "score", Alias: "scores"},
+				{Aggregate: "min", Table: declaration.Ref{Member: "metrics.member/v1", Symbol: "teams"}, Column: "score", Alias: "minimum"},
+				{Aggregate: "max", Table: declaration.Ref{Member: "metrics.member/v1", Symbol: "teams"}, Column: "score", Alias: "maximum"},
+				{Aggregate: "sum", Table: declaration.Ref{Member: "metrics.member/v1", Symbol: "teams"}, Column: "amount", Alias: "amount"},
+			},
+			Results: []declaration.ResultField{
+				{ID: "bucket", GoField: "Bucket", Source: "bucket", Type: "string"},
+				{ID: "region", GoField: "Region", Source: "region", Type: "string", Nullable: true},
+				{ID: "rows", GoField: "Rows", Source: "rows", Type: "int64"},
+				{ID: "matched", GoField: "Matched", Source: "matched", Type: "int64"},
+				{ID: "scores", GoField: "Scores", Source: "scores", Type: "int64"},
+				{ID: "minimum", GoField: "Minimum", Source: "minimum", Type: "int64", Nullable: true},
+				{ID: "maximum", GoField: "Maximum", Source: "maximum", Type: "int64", Nullable: true},
+				{ID: "amount", GoField: "Amount", Source: "amount", Type: "float64", Nullable: true},
+			},
+			Parameters: []declaration.Parameter{
+				{ID: "minimum", GoField: "Minimum", Type: "int64"},
+				{ID: "threshold", GoField: "Threshold", Type: "float64"},
+			},
+			GroupBy: []declaration.ColumnRef{{Column: "bucket"}, {Table: declaration.Ref{Member: "metrics.member/v1", Symbol: "teams"}, Column: "region"}},
+			Having: declaration.Predicate{Kind: "and", Items: []declaration.Predicate{
+				{Kind: "greater-equal", Left: declaration.ColumnRef{Column: "rows"}, Value: declaration.Value{Kind: "int64", Set: true, Parameter: "minimum"}},
+				{Kind: "or", Items: []declaration.Predicate{
+					{Kind: "is-null", Left: declaration.ColumnRef{Column: "amount"}},
+					{Kind: "greater-equal", Left: declaration.ColumnRef{Column: "amount"}, Value: declaration.Value{Kind: "float64", Set: true, Parameter: "threshold"}},
+				}},
+			}},
+			Ordering: []declaration.Ordering{{Column: "bucket", Direction: "asc"}, {Column: "region", Direction: "asc"}},
+		},
+		{
+			ID: "page", Method: "Page", Cardinality: "many",
+			Operation: "select", Table: declaration.Ref{Symbol: "records"},
+			Joins: []declaration.Join{{Kind: "left", Table: declaration.Ref{Member: "metrics.member/v1", Symbol: "teams"},
+				On: declaration.JoinCondition{
+					Left:  declaration.ColumnRef{Table: declaration.Ref{Symbol: "records"}, Column: "team-id"},
+					Right: declaration.ColumnRef{Table: declaration.Ref{Member: "metrics.member/v1", Symbol: "teams"}, Column: "id"},
+				},
+			}},
+			Projection: []declaration.Projection{
+				{Column: "bucket", Alias: "bucket"},
+				{Table: declaration.Ref{Member: "metrics.member/v1", Symbol: "teams"}, Column: "region", Alias: "region"},
+				{Aggregate: "count", Alias: "rows"},
+				{Aggregate: "count", Table: declaration.Ref{Member: "metrics.member/v1", Symbol: "teams"}, Column: "id", Alias: "matched"},
+				{Aggregate: "count", Table: declaration.Ref{Member: "metrics.member/v1", Symbol: "teams"}, Column: "score", Alias: "scores"},
+				{Aggregate: "min", Table: declaration.Ref{Member: "metrics.member/v1", Symbol: "teams"}, Column: "score", Alias: "minimum"},
+				{Aggregate: "max", Table: declaration.Ref{Member: "metrics.member/v1", Symbol: "teams"}, Column: "score", Alias: "maximum"},
+				{Aggregate: "sum", Table: declaration.Ref{Member: "metrics.member/v1", Symbol: "teams"}, Column: "amount", Alias: "amount"},
+			},
+			Results: []declaration.ResultField{
+				{ID: "bucket", GoField: "Bucket", Source: "bucket", Type: "string"},
+				{ID: "region", GoField: "Region", Source: "region", Type: "string", Nullable: true},
+				{ID: "rows", GoField: "Rows", Source: "rows", Type: "int64"},
+				{ID: "matched", GoField: "Matched", Source: "matched", Type: "int64"},
+				{ID: "scores", GoField: "Scores", Source: "scores", Type: "int64"},
+				{ID: "minimum", GoField: "Minimum", Source: "minimum", Type: "int64", Nullable: true},
+				{ID: "maximum", GoField: "Maximum", Source: "maximum", Type: "int64", Nullable: true},
+				{ID: "amount", GoField: "Amount", Source: "amount", Type: "float64", Nullable: true},
+			},
+			Parameters: []declaration.Parameter{
+				{ID: "minimum", GoField: "Minimum", Type: "int64"},
+				{ID: "threshold", GoField: "Threshold", Type: "float64"},
+			},
+			GroupBy: []declaration.ColumnRef{{Column: "bucket"}, {Table: declaration.Ref{Member: "metrics.member/v1", Symbol: "teams"}, Column: "region"}},
+			Having: declaration.Predicate{Kind: "and", Items: []declaration.Predicate{
+				{Kind: "greater-equal", Left: declaration.ColumnRef{Column: "rows"}, Value: declaration.Value{Kind: "int64", Set: true, Parameter: "minimum"}},
+				{Kind: "or", Items: []declaration.Predicate{
+					{Kind: "is-null", Left: declaration.ColumnRef{Column: "amount"}},
+					{Kind: "greater-equal", Left: declaration.ColumnRef{Column: "amount"}, Value: declaration.Value{Kind: "float64", Set: true, Parameter: "threshold"}},
+				}},
+			}},
+			Ordering: []declaration.Ordering{{Column: "bucket", Direction: "asc"}, {Column: "region", Direction: "asc"}},
+			HasLimit: true, Limit: 2, HasOffset: true, Offset: 1,
+		},
+	},
+}
+
+//plystra:data metrics.member/v1
+var Metrics = declaration.Member[declaration.NoAccess]{
+	Namespace: "metrics",
+	Tables: []declaration.Table{{ID: "teams", Columns: []declaration.Column{
+		{ID: "id", Type: "int64"},
+		{ID: "region", Type: "string"},
+		{ID: "score", Type: "int64", Nullable: true},
+		{ID: "amount", Type: "float64", Nullable: true},
+	}, Constraints: []declaration.Constraint{{ID: "teams-pk", Kind: "primary-key", Columns: []string{"id"}}}}},
+}
+
+func init() { panic("declaration initialization must not execute") }
