@@ -1,0 +1,112 @@
+//go:build integration
+
+package checks_test
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"example.com/rewritefixture/contract"
+	access "example.com/rewritefixture/dataaccess/database.primary/providers/rewrite.member/v1"
+	"github.com/plystra/data/database"
+	"github.com/plystra/data/postgres"
+	"github.com/plystra/kernel/configuration"
+)
+
+func TestGeneratedPrefixReplacement(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	resolver, err := configuration.NewResolver(configuration.ResolverOptions{MaximumValueBytes: 4096})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reference, err := configuration.NewEnvironmentReference("PLYSTRA_CHECK_DATABASE_URL")
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret, err := resolver.Resolve(ctx, reference)
+	if err != nil {
+		t.Fatal("resolve test database secret failed")
+	}
+	backend, err := postgres.New(postgres.Config{URL: secret, MaxConnections: 2, HealthTimeout: 5 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := backend.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer backend.Stop(context.Background())
+	provider, err := access.New(backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var resource contract.Resource = provider
+	assertRow := func(row contract.Row, err error, id int64, path string, null bool, revision int64) {
+		t.Helper()
+		if err != nil || row.ID != id || row.Revision != revision || (row.Path == nil) != null || (!null && *row.Path != path) {
+			t.Fatalf("replacement row %d, want path=%q null=%t revision=%d: %#v, %v", id, path, null, revision, row, err)
+		}
+	}
+	row, err := resource.Fixed(ctx, contract.Key{ID: 13})
+	assertRow(row, err, 13, "/fixed/fixed", false, 2)
+	if n, err := resource.Move(ctx, contract.Scope{Space: "a", Prefix: "/root/", With: "/moved/"}); err != nil || n != 3 {
+		t.Fatalf("scoped prefix update affected %d: %v", n, err)
+	}
+	for _, test := range []struct {
+		id       int64
+		path     string
+		revision int64
+	}{{1, "/moved/", 2}, {2, "/moved/child/", 2}, {3, "/moved/deep/leaf/", 2}, {4, "/root/other/", 1}, {5, "/root-other/", 1}, {16, "/ROOT/case", 1}} {
+		found, err := resource.Get(ctx, contract.Key{ID: test.id})
+		if err != nil || found == nil {
+			t.Fatalf("read updated node %d: %v", test.id, err)
+		}
+		assertRow(*found, nil, test.id, test.path, false, test.revision)
+	}
+	if n, err := resource.Move(ctx, contract.Scope{Space: "a", Prefix: "/root/", With: "/twice/"}); err != nil || n != 0 {
+		t.Fatalf("absent prefix predicate affected %d: %v", n, err)
+	}
+	for _, test := range []struct {
+		id                 int64
+		prefix, with, want string
+		null               bool
+		revision           int64
+	}{
+		{5, "/root/", "/wrong/", "/root-other/", false, 2},
+		{6, "", "/present/", "", true, 2},
+		{7, "", "prepend/", "prepend/", false, 2},
+		{7, "prepend/", "", "", false, 3},
+		{9, "\u754c/", "Z/", "Z/\u00e9/path", false, 2},
+		{10, "\u00e9/", "composed/", "composed/path", false, 2},
+		{11, "\u00e9/", "composed/", "e\u0301/path", false, 2},
+		{12, "' OR TRUE --/", "/safe/", "/safe/x", false, 2},
+		{18, "", "prepend/", "prepend/text", false, 2},
+		{19, "aa/", "z/", "z/aa/tail", false, 2},
+	} {
+		row, err := resource.Rewrite(ctx, contract.Replacement{ID: test.id, Prefix: test.prefix, With: test.with})
+		assertRow(row, err, test.id, test.want, test.null, test.revision)
+	}
+	row, err = resource.Literal(ctx, contract.Key{ID: 8})
+	assertRow(row, err, 8, "\u754c/tail", false, 2)
+	row, err = resource.Literal(ctx, contract.Key{ID: 17})
+	assertRow(row, err, 17, "100ABZtail", false, 2)
+	row, err = resource.Planned(ctx, contract.Replacement{ID: 1, Prefix: "/moved/", With: "/planned/"})
+	assertRow(row, err, 1, "/planned/", false, 3)
+	row, err = resource.FromResult(ctx, contract.Key{ID: 14})
+	assertRow(row, err, 14, "/bound/suffix", false, 2)
+	row, err = resource.Rollback(ctx, contract.Replacement{ID: 15, Prefix: "/rollback/", With: "/changed/"})
+	if !errors.Is(err, database.ErrNotFound) || row.ID != 0 || row.Path != nil || row.Revision != 0 {
+		t.Fatalf("failed plan published replacement output: %#v, %v", row, err)
+	}
+	found, err := resource.Get(ctx, contract.Key{ID: 15})
+	if err != nil || found == nil {
+		t.Fatal("read rolled-back node failed", err)
+	}
+	assertRow(*found, nil, 15, "/rollback/original", false, 1)
+	row, err = resource.Rewrite(ctx, contract.Replacement{ID: 99, Prefix: "", With: "absent"})
+	if !errors.Is(err, database.ErrNotFound) || row.ID != 0 || row.Path != nil || row.Revision != 0 {
+		t.Fatalf("missing update published replacement output: %#v, %v", row, err)
+	}
+}

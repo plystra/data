@@ -1,0 +1,32 @@
+package contract
+
+import "context"
+
+//plystra:resource rewrite.access/v1
+type Resource interface {
+	Get(context.Context, Key) (*Row, error)
+	Rewrite(context.Context, Replacement) (Row, error)
+	Move(context.Context, Scope) (uint64, error)
+	Literal(context.Context, Key) (Row, error)
+	Planned(context.Context, Replacement) (Row, error)
+	Fixed(context.Context, Key) (Row, error)
+	FromResult(context.Context, Key) (Row, error)
+	Rollback(context.Context, Replacement) (Row, error)
+}
+
+type Key struct{ ID int64 }
+type Replacement struct {
+	ID     int64
+	Prefix string
+	With   string
+}
+type Scope struct {
+	Space  string
+	Prefix string
+	With   string
+}
+type Row struct {
+	ID       int64
+	Path     *string
+	Revision int64
+}

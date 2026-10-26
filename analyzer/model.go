@@ -323,6 +323,24 @@ func (d modelDecoder) assignments(value ast.Expr) ([]declaration.Assignment, err
 				return nil, err
 			}
 		}
+		if field, ok := fields["ReplacePrefix"]; ok {
+			replacement, err := d.fieldsExpr(field)
+			if err != nil {
+				return nil, err
+			}
+			if operand, ok := replacement["Prefix"]; ok {
+				assignment.ReplacePrefix.Prefix, err = d.value(operand)
+				if err != nil {
+					return nil, err
+				}
+			}
+			if operand, ok := replacement["With"]; ok {
+				assignment.ReplacePrefix.With, err = d.value(operand)
+				if err != nil {
+					return nil, err
+				}
+			}
+		}
 		result[index] = assignment
 	}
 	return result, nil

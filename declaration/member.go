@@ -124,11 +124,18 @@ type Parameter struct {
 	Type    ScalarType `json:"type"`
 }
 
-// Assignment binds one table column to a value or increments it in an UPDATE.
+// Assignment binds one column to a value or transforms its current UPDATE value.
 type Assignment struct {
-	Column    string `json:"column"`
-	Value     Value  `json:"value"`
-	Increment bool   `json:"increment,omitempty"`
+	Column        string            `json:"column"`
+	Value         Value             `json:"value"`
+	Increment     bool              `json:"increment,omitempty"`
+	ReplacePrefix PrefixReplacement `json:"replace_prefix,omitzero"`
+}
+
+// PrefixReplacement replaces a matching text prefix and preserves other values.
+type PrefixReplacement struct {
+	Prefix Value `json:"prefix"`
+	With   Value `json:"with"`
 }
 
 type ConflictAction string
@@ -1008,6 +1015,27 @@ func validateQuery(query Query, imports map[string]struct{}, tables map[string]T
 			return fmt.Errorf("%w: query assignment %q", ErrDuplicate, assignment.Column)
 		}
 		seenAssignments[assignment.Column] = struct{}{}
+		if assignment.ReplacePrefix != (PrefixReplacement{}) {
+			if query.Operation != OperationUpdate || assignment.Increment || assignment.Value != (Value{}) {
+				return fmt.Errorf("%w: prefix replacement assignment %s", ErrInvalidSchema, assignment.Column)
+			}
+			for _, value := range []Value{assignment.ReplacePrefix.Prefix, assignment.ReplacePrefix.With} {
+				if value.Kind != TypeString {
+					return fmt.Errorf("%w: prefix replacement requires string operands", ErrInvalidSchema)
+				}
+				if err := validateQueryValue(value, parameters); err != nil {
+					return fmt.Errorf("%w: prefix replacement assignment %s: %v", ErrInvalidSchema, assignment.Column, err)
+				}
+			}
+			if query.Table.Member == "" {
+				for _, column := range tables[query.Table.Symbol].Columns {
+					if column.ID == assignment.Column && column.Type != TypeString {
+						return fmt.Errorf("%w: prefix replacement assignment %s requires a string column", ErrInvalidSchema, assignment.Column)
+					}
+				}
+			}
+			continue
+		}
 		if assignment.Increment {
 			if query.Operation != OperationUpdate || assignment.Value != (Value{}) {
 				return fmt.Errorf("%w: increment assignment %s", ErrInvalidSchema, assignment.Column)
@@ -1311,8 +1339,10 @@ func validateQueryParameterCoverage(query Query) error {
 		used[query.LimitParameter] = struct{}{}
 	}
 	for _, assignment := range query.Assignments {
-		if assignment.Value.Parameter != "" {
-			used[assignment.Value.Parameter] = struct{}{}
+		for _, value := range []Value{assignment.Value, assignment.ReplacePrefix.Prefix, assignment.ReplacePrefix.With} {
+			if value.Parameter != "" {
+				used[value.Parameter] = struct{}{}
+			}
 		}
 	}
 	var visitPredicate func(Predicate)
@@ -1631,6 +1661,11 @@ func nodeCount(model Model) int {
 			conflictNodes = 1
 		}
 		count += len(query.Joins)*4 + len(query.Parameters) + len(query.Assignments) + conflictNodes + len(query.Conflict.UpdateColumns) + len(query.Projection) + len(query.GroupBy) + len(query.Returning) + len(query.Results) + len(query.Ordering) + predicateCount(query.Predicate) + predicateCount(query.Having)
+		for _, assignment := range query.Assignments {
+			if assignment.ReplacePrefix != (PrefixReplacement{}) {
+				count += 3
+			}
+		}
 	}
 	for _, plan := range model.Plans {
 		count += len(plan.Parameters) + len(plan.Statements) + len(plan.Outputs)

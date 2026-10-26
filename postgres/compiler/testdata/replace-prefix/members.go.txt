@@ -1,0 +1,91 @@
+package model
+
+import (
+	"example.com/rewritefixture/contract"
+	"github.com/plystra/data/declaration"
+)
+
+//plystra:data rewrite.member/v1
+var Rewrite = declaration.Member[contract.Resource]{Namespace: "rewrite", Imports: []string{"catalog.member/v1"},
+	Queries: []declaration.Query{
+		{ID: "get", Method: "Get", Cardinality: "zero_or_one", Operation: "select", Table: declaration.Ref{Member: "catalog.member/v1", Symbol: "nodes"},
+			Parameters: []declaration.Parameter{{ID: "id", GoField: "ID", Type: "int64"}},
+			Projection: []declaration.Projection{{Column: "id"}, {Column: "path"}, {Column: "revision"}},
+			Results:    []declaration.ResultField{{ID: "id", Source: "id", GoField: "ID", Type: "int64"}, {ID: "path", Source: "path", GoField: "Path", Type: "string", Nullable: true}, {ID: "revision", Source: "revision", GoField: "Revision", Type: "int64"}},
+			Predicate:  declaration.Predicate{Kind: "equal", Left: declaration.ColumnRef{Column: "id"}, Value: declaration.Value{Kind: "int64", Set: true, Parameter: "id"}},
+		},
+		{ID: "rewrite", Method: "Rewrite", Cardinality: "exactly_one", Operation: "update", Table: declaration.Ref{Member: "catalog.member/v1", Symbol: "nodes"},
+			Parameters: []declaration.Parameter{{ID: "id", GoField: "ID", Type: "int64"}, {ID: "prefix", GoField: "Prefix", Type: "string"}, {ID: "with", GoField: "With", Type: "string"}},
+			Assignments: []declaration.Assignment{{Column: "path", ReplacePrefix: declaration.PrefixReplacement{
+				Prefix: declaration.Value{Kind: "string", Set: true, Parameter: "prefix"}, With: declaration.Value{Kind: "string", Set: true, Parameter: "with"},
+			}}, {Column: "revision", Increment: true}},
+			Returning: []declaration.Projection{{Column: "id"}, {Column: "path"}, {Column: "revision"}},
+			Results:   []declaration.ResultField{{ID: "id", Source: "id", GoField: "ID", Type: "int64"}, {ID: "path", Source: "path", GoField: "Path", Type: "string", Nullable: true}, {ID: "revision", Source: "revision", GoField: "Revision", Type: "int64"}},
+			Predicate: declaration.Predicate{Kind: "equal", Left: declaration.ColumnRef{Column: "id"}, Value: declaration.Value{Kind: "int64", Set: true, Parameter: "id"}},
+		},
+		{ID: "move", Method: "Move", Cardinality: "none", Operation: "update", Table: declaration.Ref{Member: "catalog.member/v1", Symbol: "nodes"},
+			Parameters: []declaration.Parameter{{ID: "space", GoField: "Space", Type: "string"}, {ID: "prefix", GoField: "Prefix", Type: "string"}, {ID: "with", GoField: "With", Type: "string"}},
+			Assignments: []declaration.Assignment{{Column: "path", ReplacePrefix: declaration.PrefixReplacement{
+				Prefix: declaration.Value{Kind: "string", Set: true, Parameter: "prefix"}, With: declaration.Value{Kind: "string", Set: true, Parameter: "with"},
+			}}, {Column: "revision", Increment: true}},
+			Predicate: declaration.Predicate{Kind: "and", Items: []declaration.Predicate{
+				{Kind: "equal", Left: declaration.ColumnRef{Column: "space"}, Value: declaration.Value{Kind: "string", Set: true, Parameter: "space"}},
+				{Kind: "starts-with", Left: declaration.ColumnRef{Column: "path"}, Value: declaration.Value{Kind: "string", Set: true, Parameter: "prefix"}},
+			}},
+		},
+		{ID: "literal", Method: "Literal", Cardinality: "exactly_one", Operation: "update", Table: declaration.Ref{Member: "catalog.member/v1", Symbol: "nodes"},
+			Parameters: []declaration.Parameter{{ID: "id", GoField: "ID", Type: "int64"}},
+			Assignments: []declaration.Assignment{{Column: "path", ReplacePrefix: declaration.PrefixReplacement{
+				Prefix: declaration.Value{Kind: "string", Set: true, String: "100%_\\'"}, With: declaration.Value{Kind: "string", Set: true, String: "\u754c/"},
+			}}, {Column: "revision", Increment: true}},
+			Returning: []declaration.Projection{{Column: "id"}, {Column: "path"}, {Column: "revision"}},
+			Results:   []declaration.ResultField{{ID: "id", Source: "id", GoField: "ID", Type: "int64"}, {ID: "path", Source: "path", GoField: "Path", Type: "string", Nullable: true}, {ID: "revision", Source: "revision", GoField: "Revision", Type: "int64"}},
+			Predicate: declaration.Predicate{Kind: "equal", Left: declaration.ColumnRef{Column: "id"}, Value: declaration.Value{Kind: "int64", Set: true, Parameter: "id"}},
+		},
+		{ID: "replacement", Operation: "select", Table: declaration.Ref{Member: "catalog.member/v1", Symbol: "routes"},
+			Parameters: []declaration.Parameter{{ID: "id", Type: "int64"}},
+			Projection: []declaration.Projection{{Column: "prefix"}, {Column: "replacement"}},
+			Results:    []declaration.ResultField{{ID: "prefix", Source: "prefix", Type: "string"}, {ID: "replacement", Source: "replacement", Type: "string"}},
+			Predicate:  declaration.Predicate{Kind: "equal", Left: declaration.ColumnRef{Column: "id"}, Value: declaration.Value{Kind: "int64", Set: true, Parameter: "id"}},
+		},
+		{ID: "missing", Operation: "select", Table: declaration.Ref{Member: "catalog.member/v1", Symbol: "nodes"},
+			Projection: []declaration.Projection{{Column: "id"}}, Results: []declaration.ResultField{{ID: "id", Source: "id", Type: "int64"}},
+			Predicate: declaration.Predicate{Kind: "equal", Left: declaration.ColumnRef{Column: "id"}, Value: declaration.Value{Kind: "int64", Set: true, Int64: 99}},
+		},
+	},
+	Plans: []declaration.Plan{
+		{ID: "planned", Method: "Planned", Parameters: []declaration.Parameter{{ID: "id", GoField: "ID", Type: "int64"}, {ID: "prefix", GoField: "Prefix", Type: "string"}, {ID: "with", GoField: "With", Type: "string"}},
+			Statements: []declaration.PlanStatement{{ID: "write", Query: declaration.Ref{Symbol: "rewrite"}, Cardinality: "exactly_one", Affected: declaration.AffectedRows{Set: true, Min: 1, Max: 1},
+				Bindings: []declaration.PlanBinding{{Parameter: "id", FromParameter: "id"}, {Parameter: "prefix", FromParameter: "prefix"}, {Parameter: "with", FromParameter: "with"}}}},
+			Outputs: []declaration.PlanOutput{{Statement: "write", Result: "id", GoField: "ID"}, {Statement: "write", Result: "path", GoField: "Path"}, {Statement: "write", Result: "revision", GoField: "Revision"}},
+		},
+		{ID: "fixed", Method: "Fixed", Parameters: []declaration.Parameter{{ID: "id", GoField: "ID", Type: "int64"}},
+			Statements: []declaration.PlanStatement{{ID: "write", Query: declaration.Ref{Symbol: "rewrite"}, Cardinality: "exactly_one", Affected: declaration.AffectedRows{Set: true, Min: 1, Max: 1},
+				Bindings: []declaration.PlanBinding{{Parameter: "id", FromParameter: "id"}, {Parameter: "prefix", Value: declaration.Value{Kind: "string", Set: true, String: "/root/"}}, {Parameter: "with", Value: declaration.Value{Kind: "string", Set: true, String: "/fixed/"}}}}},
+			Outputs: []declaration.PlanOutput{{Statement: "write", Result: "id", GoField: "ID"}, {Statement: "write", Result: "path", GoField: "Path"}, {Statement: "write", Result: "revision", GoField: "Revision"}},
+		},
+		{ID: "from-result", Method: "FromResult", Parameters: []declaration.Parameter{{ID: "id", GoField: "ID", Type: "int64"}},
+			Statements: []declaration.PlanStatement{
+				{ID: "source", Query: declaration.Ref{Symbol: "replacement"}, Cardinality: "exactly_one", Bindings: []declaration.PlanBinding{{Parameter: "id", FromParameter: "id"}}},
+				{ID: "write", Query: declaration.Ref{Symbol: "rewrite"}, Cardinality: "exactly_one", Affected: declaration.AffectedRows{Set: true, Min: 1, Max: 1},
+					Bindings: []declaration.PlanBinding{{Parameter: "id", FromParameter: "id"}, {Parameter: "prefix", FromStatement: "source", FromResult: "prefix"}, {Parameter: "with", FromStatement: "source", FromResult: "replacement"}}},
+			},
+			Outputs: []declaration.PlanOutput{{Statement: "write", Result: "id", GoField: "ID"}, {Statement: "write", Result: "path", GoField: "Path"}, {Statement: "write", Result: "revision", GoField: "Revision"}},
+		},
+		{ID: "rollback", Method: "Rollback", Parameters: []declaration.Parameter{{ID: "id", GoField: "ID", Type: "int64"}, {ID: "prefix", GoField: "Prefix", Type: "string"}, {ID: "with", GoField: "With", Type: "string"}},
+			Statements: []declaration.PlanStatement{
+				{ID: "write", Query: declaration.Ref{Symbol: "rewrite"}, Cardinality: "exactly_one", Affected: declaration.AffectedRows{Set: true, Min: 1, Max: 1}, Bindings: []declaration.PlanBinding{{Parameter: "id", FromParameter: "id"}, {Parameter: "prefix", FromParameter: "prefix"}, {Parameter: "with", FromParameter: "with"}}},
+				{ID: "absent", Query: declaration.Ref{Symbol: "missing"}, Cardinality: "exactly_one"},
+			},
+			Outputs: []declaration.PlanOutput{{Statement: "write", Result: "id", GoField: "ID"}, {Statement: "write", Result: "path", GoField: "Path"}, {Statement: "write", Result: "revision", GoField: "Revision"}},
+		},
+	},
+}
+
+//plystra:data catalog.member/v1
+var Catalog = declaration.Member[declaration.NoAccess]{Namespace: "catalog", Tables: []declaration.Table{
+	{ID: "nodes", Columns: []declaration.Column{{ID: "id", Type: "int64"}, {ID: "space", Type: "string"}, {ID: "path", Type: "string", Nullable: true}, {ID: "revision", Type: "int64"}}, Constraints: []declaration.Constraint{{ID: "nodes-pk", Kind: "primary-key", Columns: []string{"id"}}}},
+	{ID: "routes", Columns: []declaration.Column{{ID: "id", Type: "int64"}, {ID: "prefix", Type: "string"}, {ID: "replacement", Type: "string"}}},
+}}
+
+func init() { panic("authored declaration initialization must not run") }

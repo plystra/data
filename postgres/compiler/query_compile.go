@@ -389,6 +389,19 @@ func compileUpdate(owner, tableMember SchemaMember, table declaration.Table, que
 	}
 	values := make([]string, len(query.Assignments))
 	for index, assignment := range query.Assignments {
+		if assignment.ReplacePrefix != (declaration.PrefixReplacement{}) {
+			prefix, err := queryValueSQL(table, assignment.Column, assignment.ReplacePrefix.Prefix, parameters)
+			if err != nil {
+				return "", err
+			}
+			with, err := queryValueSQL(table, assignment.Column, assignment.ReplacePrefix.With, parameters)
+			if err != nil {
+				return "", err
+			}
+			name := quoteIdentifier(assignment.Column)
+			values[index] = name + " = CASE WHEN pg_catalog.starts_with(" + name + ", " + prefix + ") THEN " + with + " || pg_catalog.substr(" + name + ", pg_catalog.length(" + prefix + ") + 1) ELSE " + name + " END"
+			continue
+		}
 		if assignment.Increment {
 			column, exists := columnByID(table, assignment.Column)
 			if !exists || column.Type != declaration.TypeInt64 || column.Nullable {

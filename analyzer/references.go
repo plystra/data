@@ -110,6 +110,12 @@ func (a *analysis) validateMemberReferences(root Root, symbols map[string]member
 				a.validateColumn(root, target, assignment.Column)
 				continue
 			}
+			if assignment.ReplacePrefix != (declaration.PrefixReplacement{}) {
+				if column.Type != declaration.TypeString {
+					a.referenceDiagnostic(root, CodeTypeCheck, "Data prefix replacement requires a string column", "Choose a string column for an UPDATE prefix replacement.", assignment.Column)
+				}
+				continue
+			}
 			if assignment.Increment {
 				if column.Type != declaration.TypeInt64 || column.Nullable {
 					a.referenceDiagnostic(root, CodeTypeCheck, "Data increment assignment requires a non-null int64 column", "Choose a non-null int64 column for an UPDATE increment.", assignment.Column)

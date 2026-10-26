@@ -238,6 +238,20 @@ declared typed parameters or closed literal values. An `UPDATE` assignment
 may instead increment a non-null `int64` target column by one, with no value
 operand; `INSERT` cannot use this form. Analysis checks assignment columns
 and value or increment types against local or imported target tables.
+An `UPDATE` assignment may instead use
+`ReplacePrefix: declaration.PrefixReplacement{Prefix: prefix, With: replacement}`
+on a string column. Both operands are closed string literals or existing typed
+string parameters, with `Set: true`; `Value` and `Increment` must be absent.
+Only a leading match is replaced. Matching is case-sensitive, preserves Unicode
+without normalization, and treats percent signs, underscores and backslashes
+literally. An empty prefix prepends the replacement; unmatched values and NULL
+remain unchanged. PostgreSQL lowers this form to a `CASE` with
+`pg_catalog.starts_with`, `substr` and character `length`.
+Every row selected by `WHERE` still counts as an UPDATE, even if its prefix
+does not match. Add an explicit `PredicateStartsWith` filter when only matching
+rows should be updated. The form composes with revision increments, RETURNING,
+and atomic plans using input, literal or earlier-result parameter bindings.
+Application code owns scope, tree invariants and authorization.
 Projections, ordering, limit, offset, and cross-Resource references are
 validated before lowering. Analysis checks scalar types across local and
 imported predicate columns, literals, and named parameters before backend
@@ -927,6 +941,20 @@ whole-row distinction across imported joins, NULL versus empty text, unchanged
 aggregate input counts, all three result cardinalities, and atomic-plan output.
 This is generic relational intent; application scope and authority remain
 explicit application predicates.
+
+Prefix-replacement acceptance uses real authored sources and generated public
+Resource providers:
+
+```powershell
+go test ./postgres/compiler -run '^(TestCompileQueriesPrefixReplacement|TestPrefixReplacementRejectsInvalidAssignments|TestAssignmentWithoutPrefixReplacementPreservesJSON|TestPrefixReplacementCountsTowardNodeLimit|TestGeneratedPrefixReplacementBuildsFromSource|TestGeneratedPrefixReplacementRejectsInvalidSource)$' -count=1
+go test ./cmd/plystra-data-compiler -run '^TestCompilerCommandValidatesPrefixReplacement$' -count=1
+```
+
+`TestGeneratedPrefixReplacementPostgres` uses the same integration configuration
+and runs its named consumer in normal and race modes. It covers scoped multirow
+updates, unmatched values, empty and NULL text, literal special characters,
+Unicode character boundaries, revision increments, all three plan binding
+sources, and rollback with no partial result after a later statement fails.
 
 The imported-plan fixture stages authored Go sources, validates framed analysis
 and emission, and builds both generated providers:
