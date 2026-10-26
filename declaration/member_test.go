@@ -814,7 +814,7 @@ func TestNormalizeGroupedAggregate(t *testing.T) {
 		{"having requires a kind", func(query *declaration.Query) {
 			query.Having.Kind = ""
 		}, declaration.ErrInvalidSchema},
-		{"having requires grouping", func(query *declaration.Query) {
+		{"ungrouped aggregate cannot retain ordinary outputs", func(query *declaration.Query) {
 			query.GroupBy = nil
 		}, declaration.ErrUnsupported},
 		{"having nested item requires a kind", func(query *declaration.Query) {

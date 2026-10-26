@@ -113,7 +113,7 @@ result bindings use the same codec. Negative, fractional, non-finite, or
 out-of-range numeric results fail decoding and roll back the transaction
 without publishing partial results.
 Every parameter of a directly callable query must be used by an assignment,
-predicate, grouped `HAVING` expression, or `LimitParameter`; unused request
+predicate, aggregate `HAVING` expression, or `LimitParameter`; unused request
 fields fail analysis.
 Callable atomic plans accept 1-64 ordered local or explicitly imported SELECT,
 INSERT, UPDATE, or DELETE query references on the same named database Resource.
@@ -343,7 +343,19 @@ another output requires an entirely empty `Value`; null checks require empty
 `Right` and `Value` fields. Even a value with `Set: false` cannot carry an
 ignored parameter, scalar kind or payload. This applies inside nested Boolean
 predicates and prevents discarded operands from counting as used request fields.
-HAVING on an ungrouped query or mutation is rejected.
+An ungrouped aggregate SELECT may use the same HAVING forms over its projected
+aggregate outputs. It produces one row only when HAVING is TRUE; FALSE and SQL
+UNKNOWN remove that row. `COUNT(*) = expected` can therefore check an empty
+input with expected zero. The same predicate over grouped input would have no
+group to retain. Result scalar types and nullability remain unchanged; HAVING
+does not make nullable MIN/MAX/SUM results non-null. Ungrouped aggregates still
+reject ordering, limits and offsets. Ordinary non-aggregate queries and
+mutations reject HAVING.
+An exactly-one atomic-plan statement can use this aggregate condition as a
+count guard: a mismatch aborts the transaction and rolls back earlier writes
+without publishing partial output. Matching counts alone do not establish
+unchanged row identities or revisions; the application must cover those facts
+explicitly in its predicates and plan.
 `COUNT(column)` ignores NULL values, including unmatched LEFT JOIN rows;
 `COUNT(*)` counts joined rows. `MIN`, `MAX`, and `SUM` are nullable because an
 empty input (or no non-null values) produces SQL NULL. Other aggregate functions
@@ -907,6 +919,18 @@ unmatched joins, matched all-null values and present zero values have separate
 assertions. Schema migrations and seed inserts use public compiler APIs; only
 test database creation/removal uses handwritten SQL. This bounded fixture does
 not establish the complete generated-contract or backend compatibility gate.
+
+Ungrouped-HAVING acceptance runs named compiler and real-source checks:
+
+```powershell
+go test ./postgres/compiler -run '^(TestCompileQueriesUngroupedHaving.*|TestGeneratedUngroupedHaving(BuildsFromSource|RejectsInvalidSource))$' -count=1
+```
+
+`TestGeneratedUngroupedHavingPostgres` uses the same integration environment
+and runs its generated public consumer normally and with race instrumentation.
+It verifies zero and nonzero count guards, all three result cardinalities,
+empty/all-null inputs, present zero values, imported LEFT JOINs, composed HAVING
+predicates, result bindings and rollback of a write preceding a failed guard.
 
 Parameterized-limit acceptance stages real sources, validates framed
 analysis/emission and builds the generated access provider:

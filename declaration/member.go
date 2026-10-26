@@ -1112,7 +1112,7 @@ func validateQuery(query Query, imports map[string]struct{}, tables map[string]T
 		return fmt.Errorf("%w: grouped query shape", ErrUnsupported)
 	}
 	havingPresent := hasHaving(query.Having)
-	if havingPresent && (query.Operation != OperationSelect || len(query.GroupBy) == 0) {
+	if havingPresent && (query.Operation != OperationSelect || aggregateOutputs == 0) {
 		return fmt.Errorf("%w: having query shape", ErrUnsupported)
 	}
 	if havingPresent && query.Having.Kind == "" {
