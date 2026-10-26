@@ -1,0 +1,100 @@
+package model
+
+import (
+	"example.com/containsfixture/contract"
+	"github.com/plystra/data/declaration"
+)
+
+//plystra:data tree.member/v1
+var Tree = declaration.Member[contract.Resource]{
+	Namespace: "tree",
+	Imports:   []string{"catalog.member/v1"},
+	Queries: []declaration.Query{
+		{ID: "search", Method: "Search", Cardinality: "many", Operation: "select",
+			Table:      declaration.Ref{Member: "catalog.member/v1", Symbol: "nodes"},
+			Parameters: []declaration.Parameter{{ID: "space", GoField: "Space", Type: "string"}, {ID: "needle", GoField: "Needle", Type: "string"}, {ID: "anchor", GoField: "Anchor", Type: "int64"}, {ID: "after", GoField: "After", Type: "int64"}, {ID: "size", GoField: "PageSize", Type: "int64"}},
+			Projection: []declaration.Projection{{Column: "id"}, {Column: "path"}},
+			Results:    []declaration.ResultField{{ID: "id", Source: "id", GoField: "ID", Type: "int64"}, {ID: "path", Source: "path", GoField: "Path", Type: "string", Nullable: true}},
+			Predicate: declaration.Predicate{Kind: "and", Items: []declaration.Predicate{
+				{Kind: "equal", Left: declaration.ColumnRef{Column: "space"}, Value: declaration.Value{Kind: "string", Set: true, Parameter: "space"}},
+				{Kind: "greater", Left: declaration.ColumnRef{Column: "id"}, Value: declaration.Value{Kind: "int64", Set: true, Parameter: "after"}},
+				{Kind: "or", Items: []declaration.Predicate{
+					{Kind: "equal", Left: declaration.ColumnRef{Column: "id"}, Value: declaration.Value{Kind: "int64", Set: true, Parameter: "anchor"}},
+					{Kind: declaration.PredicateContains, Left: declaration.ColumnRef{Column: "path"}, Value: declaration.Value{Kind: "string", Set: true, Parameter: "needle"}},
+				}},
+			}},
+			Ordering: []declaration.Ordering{{Column: "id", Direction: "asc"}}, LimitParameter: "size",
+		},
+		{ID: "contains", Method: "Contains", Cardinality: "many", Operation: "select",
+			Table:      declaration.Ref{Member: "catalog.member/v1", Symbol: "nodes"},
+			Parameters: []declaration.Parameter{{ID: "space", GoField: "Space", Type: "string"}, {ID: "needle", GoField: "Needle", Type: "string"}},
+			Projection: []declaration.Projection{{Column: "id"}, {Column: "path"}},
+			Results:    []declaration.ResultField{{ID: "id", Source: "id", GoField: "ID", Type: "int64"}, {ID: "path", Source: "path", GoField: "Path", Type: "string", Nullable: true}},
+			Predicate: declaration.Predicate{Kind: "and", Items: []declaration.Predicate{
+				{Kind: "equal", Left: declaration.ColumnRef{Column: "space"}, Value: declaration.Value{Kind: "string", Set: true, Parameter: "space"}},
+				{Kind: "contains", Left: declaration.ColumnRef{Column: "path"}, Value: declaration.Value{Kind: "string", Set: true, Parameter: "needle"}},
+			}},
+			Ordering: []declaration.Ordering{{Column: "id", Direction: "asc"}},
+		},
+		{ID: "literal", Method: "Literal", Cardinality: "many", Operation: "select",
+			Table:      declaration.Ref{Member: "catalog.member/v1", Symbol: "nodes"},
+			Parameters: []declaration.Parameter{{ID: "space", GoField: "Space", Type: "string"}},
+			Projection: []declaration.Projection{{Column: "id"}, {Column: "path"}},
+			Results:    []declaration.ResultField{{ID: "id", Source: "id", GoField: "ID", Type: "int64"}, {ID: "path", Source: "path", GoField: "Path", Type: "string", Nullable: true}},
+			Predicate: declaration.Predicate{Kind: "and", Items: []declaration.Predicate{
+				{Kind: "equal", Left: declaration.ColumnRef{Column: "space"}, Value: declaration.Value{Kind: "string", Set: true, Parameter: "space"}},
+				{Kind: "contains", Left: declaration.ColumnRef{Column: "path"}, Value: declaration.Value{Kind: "string", Set: true, String: "100%_\\'"}},
+			}},
+			Ordering: []declaration.Ordering{{Column: "id", Direction: "asc"}},
+		},
+		{ID: "joined", Method: "Joined", Cardinality: "many", Operation: "select",
+			Table: declaration.Ref{Member: "catalog.member/v1", Symbol: "nodes"},
+			Joins: []declaration.Join{{Kind: "left", Table: declaration.Ref{Member: "catalog.member/v1", Symbol: "labels"}, On: declaration.JoinCondition{
+				Left: declaration.ColumnRef{Table: declaration.Ref{Member: "catalog.member/v1", Symbol: "nodes"}, Column: "id"}, Right: declaration.ColumnRef{Table: declaration.Ref{Member: "catalog.member/v1", Symbol: "labels"}, Column: "node-id"},
+			}}},
+			Parameters: []declaration.Parameter{{ID: "space", GoField: "Space", Type: "string"}, {ID: "needle", GoField: "Needle", Type: "string"}},
+			Projection: []declaration.Projection{{Column: "id"}, {Column: "path"}},
+			Results:    []declaration.ResultField{{ID: "id", Source: "id", GoField: "ID", Type: "int64"}, {ID: "path", Source: "path", GoField: "Path", Type: "string", Nullable: true}},
+			Predicate: declaration.Predicate{Kind: "and", Items: []declaration.Predicate{
+				{Kind: "equal", Left: declaration.ColumnRef{Column: "space"}, Value: declaration.Value{Kind: "string", Set: true, Parameter: "space"}},
+				{Kind: "contains", Left: declaration.ColumnRef{Table: declaration.Ref{Member: "catalog.member/v1", Symbol: "labels"}, Column: "label"}, Value: declaration.Value{Kind: "string", Set: true, Parameter: "needle"}},
+			}},
+			Ordering: []declaration.Ordering{{Column: "id", Direction: "asc"}},
+		},
+		{ID: "rename", Method: "Rename", Cardinality: "none", Operation: "update",
+			Table:       declaration.Ref{Member: "catalog.member/v1", Symbol: "nodes"},
+			Parameters:  []declaration.Parameter{{ID: "space", GoField: "Space", Type: "string"}, {ID: "needle", GoField: "Needle", Type: "string"}, {ID: "path", GoField: "Path", Type: "string"}},
+			Assignments: []declaration.Assignment{{Column: "path", Value: declaration.Value{Kind: "string", Set: true, Parameter: "path"}}},
+			Predicate: declaration.Predicate{Kind: "and", Items: []declaration.Predicate{
+				{Kind: "equal", Left: declaration.ColumnRef{Column: "space"}, Value: declaration.Value{Kind: "string", Set: true, Parameter: "space"}},
+				{Kind: "contains", Left: declaration.ColumnRef{Column: "path"}, Value: declaration.Value{Kind: "string", Set: true, Parameter: "needle"}},
+			}},
+		},
+		{ID: "remove", Method: "Remove", Cardinality: "none", Operation: "delete",
+			Table:      declaration.Ref{Member: "catalog.member/v1", Symbol: "nodes"},
+			Parameters: []declaration.Parameter{{ID: "space", GoField: "Space", Type: "string"}, {ID: "needle", GoField: "Needle", Type: "string"}},
+			Predicate: declaration.Predicate{Kind: "and", Items: []declaration.Predicate{
+				{Kind: "equal", Left: declaration.ColumnRef{Column: "space"}, Value: declaration.Value{Kind: "string", Set: true, Parameter: "space"}},
+				{Kind: "contains", Left: declaration.ColumnRef{Column: "path"}, Value: declaration.Value{Kind: "string", Set: true, Parameter: "needle"}},
+			}},
+		},
+	},
+	Plans: []declaration.Plan{{ID: "update-and-check", Method: "UpdateAndCheck",
+		Parameters: []declaration.Parameter{{ID: "space", GoField: "Space", Type: "string"}, {ID: "needle", GoField: "Needle", Type: "string"}, {ID: "path", GoField: "Path", Type: "string"}, {ID: "guard", GoField: "Guard", Type: "string"}},
+		Statements: []declaration.PlanStatement{
+			{ID: "write", Query: declaration.Ref{Symbol: "rename"}, Cardinality: "none", Affected: declaration.AffectedRows{Set: true, Min: 1, Max: 1}, Bindings: []declaration.PlanBinding{{Parameter: "space", FromParameter: "space"}, {Parameter: "needle", FromParameter: "needle"}, {Parameter: "path", FromParameter: "path"}}},
+			{ID: "check", Query: declaration.Ref{Symbol: "contains"}, Cardinality: "exactly_one", Bindings: []declaration.PlanBinding{{Parameter: "space", FromParameter: "space"}, {Parameter: "needle", FromParameter: "guard"}}},
+		},
+		Outputs: []declaration.PlanOutput{{Statement: "check", Result: "id", GoField: "ID"}, {Statement: "check", Result: "path", GoField: "Path"}},
+	}},
+}
+
+//plystra:data catalog.member/v1
+var Catalog = declaration.Member[declaration.NoAccess]{Namespace: "catalog",
+	Tables: []declaration.Table{
+		{ID: "nodes", Columns: []declaration.Column{{ID: "id", Type: "int64"}, {ID: "space", Type: "string"}, {ID: "path", Type: "string", Nullable: true}}, Constraints: []declaration.Constraint{{ID: "nodes-pk", Kind: "primary-key", Columns: []string{"id"}}}},
+		{ID: "labels", Columns: []declaration.Column{{ID: "node-id", Type: "int64"}, {ID: "label", Type: "string"}}},
+	},
+}
+
+func init() { panic("declaration initialization must not execute") }

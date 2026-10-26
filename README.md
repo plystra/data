@@ -276,6 +276,16 @@ and does not pass this filter. It composes with existing AND/OR predicates,
 joins and SELECT pagination, and can filter UPDATE or DELETE targets. CHECK
 and HAVING do not accept this predicate. Tree delimiters, scope and authority
 remain application-owned; a prefix alone does not establish subtree access.
+`declaration.PredicateContains` (`contains`) uses the same closed text-column
+and literal/parameter shape to match a complete substring at any position.
+PostgreSQL emits `(pg_catalog.strpos(column, needle) > 0)`. Percent signs,
+underscores, backslashes and quotes retain their literal meanings; matching
+is case-sensitive without Unicode normalization. An empty needle matches all
+non-null text, including empty text. A NULL input remains SQL unknown, even
+with an empty needle, and does not pass WHERE. Imported and joined columns,
+AND/OR, SELECT pagination, UPDATE/DELETE and atomic plans use the same form;
+CHECK and HAVING reject it. Protocol parsing, attribute mapping, case
+preparation, scope and authority remain application-owned.
 Ordinary `Ordering.Column` names a source column, even when a projected output
 has the same name. Without joins, lowering qualifies a shadowed source column
 with its table name so PostgreSQL cannot sort by a different output value.
@@ -984,6 +994,22 @@ delimiter-aware subtree paging with explicit scope and anchor predicates,
 literal special characters, Unicode, empty versus NULL text, imported tables,
 LEFT JOIN filters and scoped UPDATE/DELETE affected rows. This is a generic
 text operation; it does not implement AuthZ authority or a tree data model.
+
+Text-contains acceptance covers deterministic SQL/digests, closed intent,
+real-source framed analysis/emission and compilation of the generated provider:
+
+```powershell
+go test ./postgres/compiler -run '^(TestCompileQueriesTextContains|TestTextContainsRejectsInvalidIntent|TestTextContainsRejectsCheckAndHaving|TestGeneratedTextContainsBuildsFromSource|TestGeneratedTextContainsRejectsInvalidSource)$' -count=1
+go test ./cmd/plystra-data-compiler -run '^TestCompilerCommandValidatesTextContains$' -count=1
+```
+
+`TestGeneratedTextContainsPostgres` uses the same integration environment and
+runs its named generated public consumer normally and with race instrumentation.
+It verifies beginning/interior/ending/full matches, literal special characters,
+Unicode without normalization, empty versus NULL text, imported tables, LEFT
+JOIN filters, cursor pages, scoped UPDATE/DELETE counts and atomic-plan rollback
+without partial output. Protocol conformance and domain authority require
+application-owned behavior.
 
 DISTINCT acceptance stages real sources, validates framed analysis/emission,
 and builds the generated public Resource provider:

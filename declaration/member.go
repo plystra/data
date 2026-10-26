@@ -318,6 +318,7 @@ const (
 	PredicateGreater      PredicateKind = "greater"
 	PredicateGreaterEqual PredicateKind = "greater-equal"
 	PredicateStartsWith   PredicateKind = "starts-with"
+	PredicateContains     PredicateKind = "contains"
 	PredicateIsNull       PredicateKind = "is-null"
 	PredicateIsNotNull    PredicateKind = "is-not-null"
 	PredicateAnd          PredicateKind = "and"
@@ -850,8 +851,8 @@ func validateCheck(table Table, predicate Predicate) error {
 		if item.Kind == "" {
 			return fmt.Errorf("%w: empty CHECK expression", ErrInvalidSchema)
 		}
-		if item.Kind == PredicateStartsWith {
-			return fmt.Errorf("%w: starts-with requires a query predicate", ErrUnsupported)
+		if item.Kind == PredicateStartsWith || item.Kind == PredicateContains {
+			return fmt.Errorf("%w: %s requires a query predicate", ErrUnsupported, item.Kind)
 		}
 		if item.Kind == PredicateAnd || item.Kind == PredicateOr {
 			for _, child := range item.Items {
@@ -1396,9 +1397,9 @@ func validatePredicate(predicate Predicate, imports map[string]struct{}, paramet
 		return ErrLimit
 	}
 	switch predicate.Kind {
-	case PredicateStartsWith:
+	case PredicateStartsWith, PredicateContains:
 		if predicate.Items != nil || predicate.Right != (ColumnRef{}) || predicate.Value.Kind != TypeString {
-			return fmt.Errorf("%w: starts-with requires one text value and no other operands", ErrInvalidSchema)
+			return fmt.Errorf("%w: %s requires one text value and no other operands", ErrInvalidSchema, predicate.Kind)
 		}
 		if err := validatePredicateColumn(predicate.Left, imports, introduced, base); err != nil {
 			return err
