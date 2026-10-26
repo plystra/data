@@ -1390,6 +1390,9 @@ func validateHavingPredicate(predicate Predicate, parameters map[string]ScalarTy
 			return fmt.Errorf("%w: having requires exactly one right operand", ErrInvalidSchema)
 		}
 		if rightSet {
+			if predicate.Value != (Value{}) {
+				return fmt.Errorf("%w: having comparison has an unused value", ErrInvalidSchema)
+			}
 			return validateOutput(predicate.Right)
 		}
 		return validateQueryValue(predicate.Value, parameters)
@@ -1400,7 +1403,7 @@ func validateHavingPredicate(predicate Predicate, parameters map[string]ScalarTy
 		if err := validateOutput(predicate.Left); err != nil {
 			return err
 		}
-		if predicateColumnSet(predicate.Right) || predicate.Value.Set {
+		if predicate.Right != (ColumnRef{}) || predicate.Value != (Value{}) {
 			return fmt.Errorf("%w: having null predicate has an operand", ErrInvalidSchema)
 		}
 	case PredicateAnd, PredicateOr:

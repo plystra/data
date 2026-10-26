@@ -601,11 +601,13 @@ var Accounts = declaration.Member[declaration.NoAccess]{
 	}{
 		{"missing ordering output", strings.Replace(modelSource, `Column: "total", Direction: "desc"`, `Column: "missing", Direction: "desc"`, 1), analyzer.CodeUnresolvedReference},
 		{"qualified ordering output", strings.Replace(modelSource, `Column: "total", Direction: "desc"`, `Table: declaration.Ref{Symbol: "users"}, Column: "total", Direction: "desc"`, 1), analyzer.CodeInvalidRootShape},
+		{"ignored HAVING comparison value", strings.Replace(modelSource, `Value: declaration.Value{Kind: "int64", Set: true, Int64: 1}`, `Right: declaration.ColumnRef{Column: "total"}, Value: declaration.Value{Kind: "int64"}`, 1), analyzer.CodeInvalidRootShape},
+		{"ignored HAVING null value", strings.Replace(modelSource, `Kind: "greater", Left: declaration.ColumnRef{Column: "total"}, Value: declaration.Value{Kind: "int64", Set: true, Int64: 1}`, `Kind: "is-null", Left: declaration.ColumnRef{Column: "total"}, Value: declaration.Value{Int64: 1}`, 1), analyzer.CodeInvalidRootShape},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			invalid := run(t, test.source)
 			if invalid.Status != protocol.StatusRejected || invalid.Output.Valid || len(invalid.Diagnostics) != 1 || invalid.Diagnostics[0].Code != test.code || len(invalid.Output.Roots) != 0 {
-				t.Fatalf("invalid grouped ordering analysis = %#v", invalid)
+				t.Fatalf("invalid grouped query analysis = %#v", invalid)
 			}
 		})
 	}

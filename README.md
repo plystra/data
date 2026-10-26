@@ -288,8 +288,12 @@ unqualified output names; the lowerer substitutes the validated column or
 aggregate expression rather than relying on PostgreSQL SELECT aliases in the
 HAVING clause. Literal and named parameter operands must match the referenced
 output's scalar type; analysis checks grouped output comparisons before backend
-selection, and PostgreSQL lowering repeats the check. HAVING on an ungrouped
-query or mutation is rejected.
+selection, and PostgreSQL lowering repeats the check. A comparison against
+another output requires an entirely empty `Value`; null checks require empty
+`Right` and `Value` fields. Even a value with `Set: false` cannot carry an
+ignored parameter, scalar kind or payload. This applies inside nested Boolean
+predicates and prevents discarded operands from counting as used request fields.
+HAVING on an ungrouped query or mutation is rejected.
 `COUNT(column)` ignores NULL values, including unmatched LEFT JOIN rows;
 `COUNT(*)` counts joined rows. `MIN`, `MAX`, and `SUM` are nullable because an
 empty input (or no non-null values) produces SQL NULL. Other aggregate functions
@@ -819,11 +823,11 @@ selected consumer tests and never invoke the full local suite.
 
 The aggregate access acceptance fixture stages real authored sources and type
 exports, validates framed analysis/emission, and compiles the emitted provider.
-It rejects wrong nullable result fields, wrong HAVING request types,
+It rejects wrong nullable result fields, wrong HAVING request types or ignored operands,
 cross-Resource imports and unsupported selected providers before generation:
 
 ```powershell
-go test ./postgres/compiler -run '^(TestGeneratedAggregateAccessBuildsFromSource|TestGeneratedAggregateAccessRejectsWrongContracts)$' -count=1
+go test ./postgres/compiler -run '^(TestGeneratedAggregateAccessBuildsFromSource|TestGeneratedAggregateAccessRejectsWrongContracts|TestGeneratedAggregateAccessRejectsIgnoredHavingOperands|TestGroupedHavingRejectsIgnoredValues|TestGroupedHavingPreservesValidOperands)$' -count=1
 ```
 
 `TestGeneratedAggregateAccessPostgres` (with the same integration environment

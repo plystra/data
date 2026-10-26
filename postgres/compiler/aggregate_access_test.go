@@ -71,6 +71,40 @@ func TestGeneratedAggregateAccessRejectsWrongContracts(t *testing.T) {
 	}
 }
 
+func TestGeneratedAggregateAccessRejectsIgnoredHavingOperands(t *testing.T) {
+	const from = `Kind: "greater-equal", Left: declaration.ColumnRef{Column: "rows"}, Value: declaration.Value{Kind: "int64", Set: true, Parameter: "minimum"}`
+	for _, test := range []struct{ name, to string }{
+		{"comparison parameter", `Kind: "greater-equal", Left: declaration.ColumnRef{Column: "rows"}, Right: declaration.ColumnRef{Column: "matched"}, Value: declaration.Value{Kind: "int64", Parameter: "minimum"}`},
+		{"null parameter", `Kind: "is-null", Left: declaration.ColumnRef{Column: "rows"}, Value: declaration.Value{Kind: "int64", Parameter: "minimum"}`},
+		{"not-null parameter", `Kind: "is-not-null", Left: declaration.ColumnRef{Column: "rows"}, Value: declaration.Value{Kind: "int64", Parameter: "minimum"}`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			_, request, response := analyzeAggregateAccess(t, from, test.to)
+			if response.Status != protocol.StatusRejected || response.Output.Valid {
+				t.Fatalf("ignored HAVING operand: status=%s, valid=%v", response.Status, response.Output.Valid)
+			}
+			for _, root := range response.Output.Roots {
+				if root.MemberID == "rollups.member/v1" {
+					t.Fatal("invalid grouped member retained in analysis")
+				}
+			}
+			matched := false
+			for _, diagnostic := range response.Diagnostics {
+				matched = matched || diagnostic.Code == analyzer.CodeInvalidRootShape
+			}
+			if !matched {
+				t.Fatalf("missing declaration-shape diagnostic: %#v", response.Diagnostics)
+			}
+			assignments, configured := aggregateAssignments()
+			emit, err := project.PrepareEmitRequest("example.com/aggregatefixture", request, response, assignments, configured)
+			var rejected *project.EmitAnalysisError
+			if !errors.As(err, &rejected) || emit.Schema != "" || len(rejected.Diagnostics) == 0 {
+				t.Fatalf("ignored operand reached emission: %#v, %v", emit, err)
+			}
+		})
+	}
+}
+
 // Analyze the real declaration dependency and standard-library type exports;
 // no synthetic accepted method identities are supplied to the emitter.
 func analyzeAggregateAccess(t *testing.T, from, to string) (string, protocol.AnalyzeRequest, protocol.AnalyzeResponse) {
@@ -82,6 +116,7 @@ func analyzeAggregateAccess(t *testing.T, from, to string) (string, protocol.Ana
 	}
 	writeAggregateFile(t, directory, "go.mod", []byte(fmt.Sprintf("module example.com/aggregatefixture\n\ngo 1.26\n\nrequire github.com/plystra/data v0.0.0\n\nreplace github.com/plystra/data => %q\n", filepath.ToSlash(repository))))
 	writeAggregateFile(t, directory, "plystra.yaml", []byte("project: aggregatefixture\n"))
+	changed := false
 	for _, file := range []struct{ source, target string }{
 		{"contract.go.txt", "contract/contract.go"},
 		{"members.go.txt", "model/members.go"},
@@ -90,13 +125,14 @@ func analyzeAggregateAccess(t *testing.T, from, to string) (string, protocol.Ana
 		if err != nil {
 			t.Fatal(err)
 		}
-		if from != "" && file.source == "contract.go.txt" {
-			if !strings.Contains(string(source), from) {
-				t.Fatal("contract rejection did not change its source")
-			}
+		if from != "" && strings.Contains(string(source), from) {
 			source = []byte(strings.ReplaceAll(string(source), from, to))
+			changed = true
 		}
 		writeAggregateFile(t, directory, file.target, source)
+	}
+	if from != "" && !changed {
+		t.Fatal("aggregate rejection did not change its source")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
