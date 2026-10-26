@@ -1461,9 +1461,6 @@ func validateClosedLiteral(value Value, kind ScalarType) error {
 	case TypeUint64:
 		closed.Uint64 = value.Uint64
 	case TypeString:
-		if strings.ContainsRune(value.String, 0) {
-			return fmt.Errorf("%w: text literal contains NUL", ErrInvalidSchema)
-		}
 		closed.String = value.String
 	case TypeUUID, TypeTimestamp:
 		closed.String = value.String
@@ -1507,6 +1504,9 @@ func validateValue(value Value) error {
 	}
 	if value.Kind == TypeString && !utf8.ValidString(value.String) {
 		return fmt.Errorf("%w: value is not UTF-8", ErrInvalidSchema)
+	}
+	if value.Kind == TypeString && strings.ContainsRune(value.String, 0) {
+		return fmt.Errorf("%w: text literal contains NUL", ErrInvalidSchema)
 	}
 	return nil
 }

@@ -39,3 +39,29 @@ Plans:[]declaration.Plan{{ID:"read-plan",Statements:[]declaration.PlanStatement{
 		})
 	}
 }
+
+func TestAnalyzeStaticTextDefaults(t *testing.T) {
+	for _, frozen := range []bool{false, true} {
+		for _, text := range []string{"", "O'Reilly\\path\n\t", "\u4f60\u597d", "before\x00after"} {
+			t.Run(fmt.Sprintf("snapshot=%t/%q", frozen, text), func(t *testing.T) {
+				table := fmt.Sprintf(`{ID:"records",Columns:[]declaration.Column{{ID:"value",Type:"string",Default:declaration.Value{Kind:"string",Set:true,String:%q}}}}`, text)
+				body := "Tables:[]declaration.Table{" + table + "}"
+				if frozen {
+					body = `Migrations:[]declaration.Migration{{ID:"initial",Version:1,Snapshot:[]declaration.MigrationSchema{{Namespace:"texts",Tables:[]declaration.Table{` + table + `}}},Operations:[]declaration.MigrationOperation{{Kind:"create-table",Table:declaration.Ref{Symbol:"records"}}}}}`
+				}
+				source := "package model\nimport \"github.com/plystra/data/declaration\"\n//plystra:data text.records/v1\nvar Records = declaration.Member[declaration.NoAccess]{Namespace:\"texts\"," + body + "}\n"
+				result, err := analyzer.Analyze(sourceSnapshot(source))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if strings.ContainsRune(text, 0) {
+					if result.Valid || !hasCode(result, analyzer.CodeInvalidRootShape) || len(result.Diagnostics) != 1 || result.Diagnostics[0].MemberID != "text.records/v1" || result.Diagnostics[0].Span.StartLine == 0 {
+						t.Fatalf("NUL text accepted or source context lost: %#v", result)
+					}
+				} else if !result.Valid || len(result.Roots) != 1 {
+					t.Fatalf("valid text rejected: %#v", result.Diagnostics)
+				}
+			})
+		}
+	}
+}

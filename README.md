@@ -65,6 +65,11 @@ and Go monotonic clock reading are not stored. Zero `time.Time` remains a
 finite present value distinct from SQL NULL. Queries and atomic-plan inputs,
 outputs, and earlier-result bindings share this codec. Infinite PostgreSQL
 timestamps fail decoding and roll back without publishing partial results.
+Static text defaults and literals require valid UTF-8 without NUL in current
+tables, queries, CHECKs, atomic-plan bindings, frozen migration snapshots and
+added columns. Invalid text fails normalization and source analysis before
+emission. Empty strings, quotes, backslashes and other valid UTF-8 remain
+supported; binary values continue to preserve zero bytes through the bytes codec.
 Runtime `database.Argument` and `database.Value` JSON encode a nonzero
 `Timestamp` as `{"seconds": -1, "nanoseconds": 123456000}`, using signed Unix
 seconds and nanoseconds in `[0, 999999999]`. Both integer fields are required;
