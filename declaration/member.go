@@ -1405,6 +1405,9 @@ func validateQueryParameterCoverage(query Query) error {
 
 func validatePredicate(predicate Predicate, imports map[string]struct{}, parameters map[string]ScalarType, introduced map[string]struct{}, base Ref, depth int) error {
 	if predicate.Kind == "" {
+		if depth != 0 {
+			return fmt.Errorf("%w: empty nested predicate", ErrInvalidSchema)
+		}
 		if predicate.Left != (ColumnRef{}) || predicate.Right != (ColumnRef{}) || predicate.Value != (Value{}) || predicate.Items != nil {
 			return fmt.Errorf("%w: predicate has fields without a kind", ErrInvalidSchema)
 		}

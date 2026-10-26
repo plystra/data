@@ -644,6 +644,33 @@ var Accounts = declaration.Member[declaration.NoAccess]{
 	}
 }
 
+func TestAnalyzeRejectsAbsentBooleanOperands(t *testing.T) {
+	const source = `package model
+import "github.com/plystra/data/declaration"
+//plystra:data accounts.user/v1
+var Accounts = declaration.Member[declaration.NoAccess]{
+    Namespace: "accounts",
+    Tables: []declaration.Table{{ID: "users", Columns: []declaration.Column{{ID: "id", Type: "int64"}}}},
+    Queries: []declaration.Query{{ID: "find", Operation: "select", Table: declaration.Ref{Symbol: "users"}, Predicate: declaration.Predicate{
+        Kind: "and", Items: []declaration.Predicate{{}, {Kind: "equal", Left: declaration.ColumnRef{Column: "id"}, Value: declaration.Value{Kind: "int64", Set: true, Int64: 1}}},
+    }}},
+}`
+	for _, kind := range []string{"and", "or"} {
+		t.Run(kind, func(t *testing.T) {
+			body := strings.Replace(source, `Kind: "and"`, `Kind: "`+kind+`"`, 1)
+			result, err := analyzer.Analyze(sourceSnapshot(body))
+			if err != nil || result.Valid || len(result.Roots) != 0 || !hasCode(result, analyzer.CodeInvalidRootShape) {
+				t.Fatalf("absent Boolean operand survived analysis: %#v, %v", result, err)
+			}
+			valid := strings.Replace(body, `{}, {Kind: "equal"`, `{Kind: "is-not-null", Left: declaration.ColumnRef{Column: "id"}}, {Kind: "equal"`, 1)
+			accepted, err := analyzer.Analyze(sourceSnapshot(valid))
+			if err != nil || !accepted.Valid || len(accepted.Roots) != 1 || len(accepted.Diagnostics) != 0 {
+				t.Fatalf("valid Boolean operands rejected: %#v, %v", accepted, err)
+			}
+		})
+	}
+}
+
 func TestAnalyzeDecodesSelectJoins(t *testing.T) {
 	result, err := analyzer.Analyze(sourceSnapshot(`package model
 

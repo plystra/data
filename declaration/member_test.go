@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"testing"
 
 	"github.com/plystra/data/declaration"
@@ -1124,5 +1125,52 @@ func TestNormalizeRejectsMalformedPredicateFields(t *testing.T) {
 				t.Fatalf("Normalize error = %v, want %v", err, declaration.ErrInvalidSchema)
 			}
 		})
+	}
+}
+
+func TestNormalizeRejectsAbsentBooleanOperands(t *testing.T) {
+	base := declaration.Predicate{Kind: declaration.PredicateEqual, Left: declaration.ColumnRef{Column: "id"}, Value: declaration.Int64(1)}
+	for _, operation := range []declaration.OperationKind{declaration.OperationSelect, declaration.OperationUpdate, declaration.OperationDelete} {
+		for _, kind := range []declaration.PredicateKind{declaration.PredicateAnd, declaration.PredicateOr} {
+			for _, test := range []struct {
+				name      string
+				predicate declaration.Predicate
+			}{
+				{"first", declaration.Predicate{Kind: kind, Items: []declaration.Predicate{{}, base}}},
+				{"last", declaration.Predicate{Kind: kind, Items: []declaration.Predicate{base, {}}}},
+				{"all", declaration.Predicate{Kind: kind, Items: []declaration.Predicate{{}, {}}}},
+				{"under not", declaration.Predicate{Kind: declaration.PredicateNot, Items: []declaration.Predicate{{Kind: kind, Items: []declaration.Predicate{base, {}}}}}},
+			} {
+				t.Run(string(operation)+"/"+string(kind)+"/"+test.name, func(t *testing.T) {
+					member := notMember()
+					member.Queries[0].Operation = operation
+					member.Queries[0].Predicate = test.predicate
+					if operation == declaration.OperationUpdate {
+						member.Queries[0].Assignments = []declaration.Assignment{{Column: "id", Value: declaration.Int64(2)}}
+					}
+					model, err := member.Normalize()
+					if !errors.Is(err, declaration.ErrInvalidSchema) || !reflect.DeepEqual(model, declaration.Model{}) {
+						t.Fatalf("absent Boolean operand normalized: %#v, %v", model, err)
+					}
+					if digest, err := member.Digest(); !errors.Is(err, declaration.ErrInvalidSchema) || digest != "" {
+						t.Fatalf("absent Boolean operand received a digest: %s, %v", digest, err)
+					}
+				})
+			}
+		}
+	}
+	for _, predicate := range []declaration.Predicate{
+		{},
+		{Kind: declaration.PredicateAnd, Items: []declaration.Predicate{base, base}},
+		{Kind: declaration.PredicateOr, Items: []declaration.Predicate{base, base}},
+	} {
+		member := notMember()
+		member.Queries[0].Predicate = predicate
+		if _, err := member.Normalize(); err != nil {
+			t.Fatal("valid or absent top-level predicate rejected", err)
+		}
+		if digest, err := member.Digest(); err != nil || digest == "" {
+			t.Fatal("valid predicate lost digest", err)
+		}
 	}
 }

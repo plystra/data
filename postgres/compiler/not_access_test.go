@@ -41,6 +41,8 @@ func TestGeneratedNotRejectsInvalidSource(t *testing.T) {
 	}{
 		{"direct operand", `Kind: declaration.PredicateNot, Items:`, `Kind: declaration.PredicateNot, Left: declaration.ColumnRef{Column: "path"}, Items:`, analyzer.CodeInvalidRootShape},
 		{"empty child", `Kind: "contains", Left: declaration.ColumnRef{Column: "path"}, Value: declaration.Value{Kind: "string", Set: true, Parameter: "needle"}`, ``, analyzer.CodeInvalidRootShape},
+		{"empty and operand", `Kind: "contains", Left: declaration.ColumnRef{Column: "path"}, Value: declaration.Value{Kind: "string", Set: true, Parameter: "needle"}`, `Kind: "and", Items: []declaration.Predicate{{}, {Kind: "contains", Left: declaration.ColumnRef{Column: "path"}, Value: declaration.Value{Kind: "string", Set: true, Parameter: "needle"}}}`, analyzer.CodeInvalidRootShape},
+		{"empty or operand", `Kind: "contains", Left: declaration.ColumnRef{Column: "path"}, Value: declaration.Value{Kind: "string", Set: true, Parameter: "needle"}`, `Kind: "or", Items: []declaration.Predicate{{}, {Kind: "contains", Left: declaration.ColumnRef{Column: "path"}, Value: declaration.Value{Kind: "string", Set: true, Parameter: "needle"}}}`, analyzer.CodeInvalidRootShape},
 		{"nested wrong column", `Column: "path"}, Value:`, `Column: "id"}, Value:`, analyzer.CodeTypeCheck},
 		{"nested wrong joined column", `Column: "label"}, Value:`, `Column: "node-id"}, Value:`, analyzer.CodeTypeCheck},
 		{"nested unknown table", `Column: "path"}, Value:`, `Table: declaration.Ref{Symbol: "missing"}, Column: "path"}, Value:`, analyzer.CodeUnresolvedReference},

@@ -230,8 +230,11 @@ Every explicit `SELECT` projection requires one typed `Results` mapping per
 output. A `SELECT` without an explicit projection retains its existing `*`
 output and has no typed result mapping. Query predicates support comparisons,
 `IS NULL`, `IS NOT NULL`, `AND`, and `OR`. Each kind has a closed field shape,
-and an absent predicate cannot carry operands or nested items. Invalid shapes
-are rejected before SQL emission.
+and an absent predicate cannot carry operands or nested items. An absent
+predicate is valid only at the query root to omit filtering; every AND/OR
+operand must be nonempty, including inside NOT. Empty children fail normalization
+and source analysis with no normalized model, logical digest or emit preparation.
+Invalid shapes are rejected before SQL emission.
 Comparison operands use explicit `ColumnRef` values and accept either an
 introduced column or a declared typed parameter/literal. Assignments accept
 declared typed parameters or closed literal values. `Member.Normalize` and
