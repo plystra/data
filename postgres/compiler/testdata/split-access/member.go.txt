@@ -1,0 +1,39 @@
+package model
+
+import (
+	"example.com/splitfixture/contract"
+	"github.com/plystra/data/declaration"
+)
+
+//plystra:data records.member/v1
+var Records = declaration.Member[contract.Resource]{
+	Namespace: "records",
+	Tables: []declaration.Table{{ID: "entries", Columns: []declaration.Column{
+		{ID: "id", Type: "int64"},
+		{ID: "note", Type: "string", Nullable: true},
+	}, Constraints: []declaration.Constraint{{ID: "entries-key", Kind: "primary-key", Columns: []string{"id"}}}}},
+	Queries: []declaration.Query{
+		{
+			ID: "get", Method: "Get", Cardinality: "exactly_one", Operation: "select", Table: declaration.Ref{Symbol: "entries"},
+			Parameters: []declaration.Parameter{{ID: "id", GoField: "ID", Type: "int64"}},
+			Predicate:  declaration.Predicate{Kind: "equal", Left: declaration.ColumnRef{Column: "id"}, Value: declaration.Value{Kind: "int64", Set: true, Parameter: "id"}},
+			Projection: []declaration.Projection{{Column: "id"}, {Column: "note"}},
+			Results:    []declaration.ResultField{{ID: "id", GoField: "ID", Source: "id", Type: "int64"}, {ID: "note", GoField: "Note", Source: "note", Type: "string", Nullable: true}},
+		},
+		{
+			ID: "find", Method: "Find", Cardinality: "zero_or_one", Operation: "select", Table: declaration.Ref{Symbol: "entries"},
+			Parameters: []declaration.Parameter{{ID: "id", GoField: "ID", Type: "int64"}},
+			Predicate:  declaration.Predicate{Kind: "equal", Left: declaration.ColumnRef{Column: "id"}, Value: declaration.Value{Kind: "int64", Set: true, Parameter: "id"}},
+			Projection: []declaration.Projection{{Column: "id"}, {Column: "note"}},
+			Results:    []declaration.ResultField{{ID: "id", GoField: "ID", Source: "id", Type: "int64"}, {ID: "note", GoField: "Note", Source: "note", Type: "string", Nullable: true}},
+		},
+		{
+			ID: "list", Method: "List", Cardinality: "many", Operation: "select", Table: declaration.Ref{Symbol: "entries"},
+			Parameters: []declaration.Parameter{{ID: "id", GoField: "ID", Type: "int64"}},
+			Predicate:  declaration.Predicate{Kind: "greater-equal", Left: declaration.ColumnRef{Column: "id"}, Value: declaration.Value{Kind: "int64", Set: true, Parameter: "id"}},
+			Projection: []declaration.Projection{{Column: "id"}, {Column: "note"}},
+			Results:    []declaration.ResultField{{ID: "id", GoField: "ID", Source: "id", Type: "int64"}, {ID: "note", GoField: "Note", Source: "note", Type: "string", Nullable: true}},
+			Ordering:   []declaration.Ordering{{Column: "id", Direction: "asc"}},
+		},
+	},
+}

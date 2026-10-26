@@ -1,0 +1,6 @@
+package payload
+
+type Row struct {
+	ID   int64
+	Note *string
+}

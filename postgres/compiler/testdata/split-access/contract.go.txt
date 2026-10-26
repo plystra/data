@@ -1,0 +1,15 @@
+package contract
+
+import (
+	"context"
+
+	input "example.com/splitfixture/requests"
+	output "example.com/splitfixture/rows"
+)
+
+//plystra:resource records.access/v1
+type Resource interface {
+	Get(context.Context, input.Request) (output.Row, error)
+	Find(context.Context, input.Request) (*output.Row, error)
+	List(context.Context, input.Request) ([]output.Row, error)
+}

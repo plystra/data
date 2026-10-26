@@ -49,8 +49,10 @@ Its authored method has the shape
 `Method(context.Context, Request) (Row, error)`, `(*Row, error)`, or
 `([]Row, error)` respectively. `Request` and `Row` are exported named structs
 whose fields exactly match the explicit mappings; nullable result fields are
-`*T`. A directly callable `INSERT`, `UPDATE`, or `DELETE` with explicit
-`RETURNING` projections and complete typed result mappings uses the same
+`*T`. The Resource, Request and Row may be defined in separate public packages;
+generated imports retain their full type identities, including packages with
+the same Go package name. A directly callable `INSERT`, `UPDATE`, or `DELETE`
+with explicit `RETURNING` projections and complete typed result mappings uses the same
 cardinality and typed request/row shapes. Its cardinality constrains returned
 rows. Without `RETURNING`, a directly callable mutation declares
 `Cardinality: none` and has the exact method shape
