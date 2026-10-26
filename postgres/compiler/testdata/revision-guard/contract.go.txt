@@ -1,0 +1,37 @@
+package contract
+
+import "context"
+
+//plystra:resource revision.access/v1
+type Resource interface {
+	Create(context.Context, State) (uint64, error)
+	Read(context.Context, Key) (*State, error)
+	AdvanceDirect(context.Context, Expected) (State, error)
+	Advance(context.Context, Change) (Written, error)
+	Receipts(context.Context, Empty) ([]Receipt, error)
+}
+
+type Empty struct{}
+type Key struct{ ID int64 }
+type State struct {
+	ID       int64
+	Revision int64
+}
+type Expected struct {
+	ID       int64
+	Expected int64
+}
+type Change struct {
+	ID       int64
+	Expected int64
+	Receipt  int64
+}
+type Written struct {
+	ID       int64
+	Revision int64
+	Receipt  int64
+}
+type Receipt struct {
+	ID       int64
+	Revision int64
+}

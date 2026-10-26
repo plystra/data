@@ -1134,6 +1134,27 @@ aggregate input counts, all three result cardinalities, and atomic-plan output.
 This is generic relational intent; application scope and authority remain
 explicit application predicates.
 
+Expected-revision acceptance stages real authored declarations, validates framed
+analysis/emission and deterministic SQL, and builds the generated provider:
+
+```powershell
+go test ./postgres/compiler -run '^TestGeneratedRevisionGuardBuildsFromSource$' -count=1
+go test -tags=integration ./postgres/compiler -run '^TestGeneratedRevisionGuardPostgres$' -count=1
+```
+
+The integration check uses the same disposable PostgreSQL configuration and
+runs the named generated public Resource consumer normally and with race
+instrumentation. It observes two sessions blocked on the exact compiled
+conditional UPDATE before releasing a test-held row lock. Exactly one direct
+mutation or three-statement plan succeeds; the overlapping SERIALIZABLE loser
+returns `database.ErrConcurrent` with zero output. The failed plan's earlier
+receipt insert rolls back; the winner persists the incremented revision and
+its later result binding. A sequential stale revision returns `ErrNotFound`,
+and supplying the current revision permits a new invocation using the rolled
+back receipt key. Separate record scopes remain independent. This proves Data
+primitives; domain code still owns single-use semantics, error mapping and
+reconciliation, and the provider never retries a plan implicitly.
+
 COUNT DISTINCT acceptance validates typed declarations, framed source analysis,
 query/manifest metadata and the public compiler executable:
 

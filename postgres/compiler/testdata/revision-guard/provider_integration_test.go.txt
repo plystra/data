@@ -1,0 +1,246 @@
+//go:build integration
+
+package checks_test
+
+import (
+	"context"
+	_ "embed"
+	"errors"
+	"net/url"
+	"os"
+	"reflect"
+	"testing"
+	"time"
+
+	"example.com/revisionfixture/contract"
+	access "example.com/revisionfixture/dataaccess/database.primary/providers/checks.member/v1"
+	"github.com/jackc/pgx/v5"
+	"github.com/plystra/data/database"
+	"github.com/plystra/data/postgres"
+	"github.com/plystra/kernel/configuration"
+)
+
+//go:embed guard.sql
+var guardSQL string
+
+func TestGeneratedRevisionGuard(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+	target, err := url.Parse(os.Getenv("PLYSTRA_CHECK_DATABASE_URL"))
+	if err != nil {
+		t.Fatal("parse disposable database URL failed")
+	}
+	query := target.Query()
+	query.Set("application_name", "revision-contenders")
+	target.RawQuery = query.Encode()
+	t.Setenv("PLYSTRA_REVISION_DATABASE_URL", target.String())
+	resolver, err := configuration.NewResolver(configuration.ResolverOptions{MaximumValueBytes: 4096})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reference, err := configuration.NewEnvironmentReference("PLYSTRA_REVISION_DATABASE_URL")
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret, err := resolver.Resolve(ctx, reference)
+	if err != nil {
+		t.Fatal("resolve disposable database secret failed")
+	}
+	backend, err := postgres.New(postgres.Config{URL: secret, MaxConnections: 2, HealthTimeout: 5 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := backend.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer backend.Stop(context.Background())
+	provider, err := access.New(backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var resource contract.Resource = provider
+	for _, id := range []int64{1, 2, 3, 4} {
+		if count, err := resource.Create(ctx, contract.State{ID: id, Revision: 7}); err != nil || count != 1 {
+			t.Fatal("create initial revision failed", err)
+		}
+	}
+	read := func(t *testing.T, id, revision int64) {
+		t.Helper()
+		state, err := resource.Read(ctx, contract.Key{ID: id})
+		if err != nil || state == nil || *state != (contract.State{ID: id, Revision: revision}) {
+			t.Fatalf("persisted revision %d: %#v, %v", id, state, err)
+		}
+	}
+	t.Run("direct", func(t *testing.T) {
+		type outcome struct {
+			row contract.State
+			err error
+		}
+		results := make(chan outcome, 2)
+		release := blockRevision(t, ctx, 1, 7)
+		defer release()
+		for range 2 {
+			go func() {
+				row, err := resource.AdvanceDirect(ctx, contract.Expected{ID: 1, Expected: 7})
+				results <- outcome{row, err}
+			}()
+		}
+		awaitRevisionWaiters(t, ctx)
+		release()
+		wins, failures := 0, 0
+		for range 2 {
+			select {
+			case result := <-results:
+				if result.err == nil && result.row == (contract.State{ID: 1, Revision: 8}) {
+					wins++
+				} else if errors.Is(result.err, database.ErrConcurrent) && result.row == (contract.State{}) {
+					failures++
+				} else {
+					t.Fatalf("contended direct result: %#v, %v", result.row, result.err)
+				}
+			case <-ctx.Done():
+				t.Fatal("direct contention did not finish")
+			}
+		}
+		if wins != 1 || failures != 1 {
+			t.Fatalf("direct winners=%d failures=%d", wins, failures)
+		}
+		read(t, 1, 8)
+		row, err := resource.AdvanceDirect(ctx, contract.Expected{ID: 1, Expected: 7})
+		if !errors.Is(err, database.ErrNotFound) || row != (contract.State{}) {
+			t.Fatalf("stale direct result: %#v, %v", row, err)
+		}
+		row, err = resource.AdvanceDirect(ctx, contract.Expected{ID: 1, Expected: 8})
+		if err != nil || row != (contract.State{ID: 1, Revision: 9}) {
+			t.Fatalf("next direct revision: %#v, %v", row, err)
+		}
+		read(t, 1, 9)
+	})
+	t.Run("atomic plan", func(t *testing.T) {
+		type outcome struct {
+			receipt int64
+			row     contract.Written
+			err     error
+		}
+		results := make(chan outcome, 2)
+		release := blockRevision(t, ctx, 2, 7)
+		defer release()
+		for _, receipt := range []int64{101, 102} {
+			go func(receipt int64) {
+				row, err := resource.Advance(ctx, contract.Change{ID: 2, Expected: 7, Receipt: receipt})
+				results <- outcome{receipt, row, err}
+			}(receipt)
+		}
+		awaitRevisionWaiters(t, ctx)
+		release()
+		var winner, loser int64
+		for range 2 {
+			select {
+			case result := <-results:
+				if result.err == nil && result.row == (contract.Written{ID: 2, Revision: 8, Receipt: result.receipt}) {
+					if winner != 0 {
+						t.Fatal("two successful revision plans")
+					}
+					winner = result.receipt
+				} else if errors.Is(result.err, database.ErrConcurrent) && result.row == (contract.Written{}) {
+					if loser != 0 {
+						t.Fatal("both revision plans failed")
+					}
+					loser = result.receipt
+				} else {
+					t.Fatalf("contended plan result: %#v, %v", result.row, result.err)
+				}
+			case <-ctx.Done():
+				t.Fatal("plan contention did not finish")
+			}
+		}
+		if winner == 0 || loser == 0 {
+			t.Fatal("missing plan winner or loser")
+		}
+		read(t, 2, 8)
+		receipts, err := resource.Receipts(ctx, contract.Empty{})
+		if err != nil || !reflect.DeepEqual(receipts, []contract.Receipt{{ID: winner, Revision: 8}}) {
+			t.Fatalf("losing plan retained partial write: %#v, %v", receipts, err)
+		}
+		row, err := resource.Advance(ctx, contract.Change{ID: 2, Expected: 7, Receipt: loser})
+		if !errors.Is(err, database.ErrNotFound) || row != (contract.Written{}) {
+			t.Fatalf("stale plan result: %#v, %v", row, err)
+		}
+		row, err = resource.Advance(ctx, contract.Change{ID: 2, Expected: 8, Receipt: loser})
+		if err != nil || row != (contract.Written{ID: 2, Revision: 9, Receipt: loser}) {
+			t.Fatalf("rolled back receipt could not be reused: %#v, %v", row, err)
+		}
+		read(t, 2, 9)
+		receipts, err = resource.Receipts(ctx, contract.Empty{})
+		want := []contract.Receipt{{ID: 101, Revision: 8}, {ID: 102, Revision: 9}}
+		if winner == 102 {
+			want[0].Revision, want[1].Revision = 9, 8
+		}
+		if err != nil || !reflect.DeepEqual(receipts, want) {
+			t.Fatalf("receipt result binding: %#v, %v", receipts, err)
+		}
+	})
+	t.Run("separate record scopes", func(t *testing.T) {
+		for _, id := range []int64{3, 4} {
+			row, err := resource.Advance(ctx, contract.Change{ID: id, Expected: 7, Receipt: 100 + id})
+			if err != nil || row != (contract.Written{ID: id, Revision: 8, Receipt: 100 + id}) {
+				t.Fatalf("separate record scope: %#v, %v", row, err)
+			}
+			read(t, id, 8)
+		}
+	})
+}
+
+func blockRevision(t *testing.T, ctx context.Context, id, expected int64) func() {
+	t.Helper()
+	connection, err := pgx.Connect(ctx, os.Getenv("PLYSTRA_CHECK_DATABASE_URL"))
+	if err != nil {
+		t.Fatal("connect test blocker failed")
+	}
+	t.Cleanup(func() { _ = connection.Close(context.Background()) })
+	tx, err := connection.Begin(ctx)
+	if err != nil {
+		t.Fatal("begin test blocker failed")
+	}
+	// Execute the compiled UPDATE only to hold its row lock; rollback restores the authored seed.
+	t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
+	if tag, err := tx.Exec(ctx, guardSQL, expected, id); err != nil || tag.RowsAffected() != 1 {
+		t.Fatal("compiled test blocker failed", err)
+	}
+	released := false
+	return func() {
+		if !released {
+			released = true
+			if err := tx.Rollback(ctx); err != nil {
+				t.Fatal("release test blocker failed")
+			}
+		}
+	}
+}
+
+func awaitRevisionWaiters(t *testing.T, parent context.Context) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
+	defer cancel()
+	observer, err := pgx.Connect(ctx, os.Getenv("PLYSTRA_CHECK_DATABASE_URL"))
+	if err != nil {
+		t.Fatal("connect lock observer failed")
+	}
+	defer observer.Close(context.Background())
+	ticker := time.NewTicker(5 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		var blocked int
+		if err := observer.QueryRow(ctx, `SELECT count(*) FROM pg_catalog.pg_stat_activity WHERE datname = current_database() AND application_name = 'revision-contenders' AND wait_event_type = 'Lock' AND query = $1`, guardSQL).Scan(&blocked); err != nil {
+			t.Fatal("observe contended revisions failed")
+		}
+		if blocked == 2 {
+			return
+		}
+		select {
+		case <-ticker.C:
+		case <-ctx.Done():
+			t.Fatalf("expected two overlapping revision updates, observed %d", blocked)
+		}
+	}
+}
