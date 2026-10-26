@@ -933,6 +933,27 @@ Use ordinary Go Module resolution with `GOWORK=off` when validating this
 repository. Keep Data validation and release state independent from the local
 `core-workspace/go.work` convenience workspace.
 
+Public generation acceptance against a real compatible Core CLI is available
+on Windows and Linux. Set `PLYSTRA_TEST_CORE_CLI` to the absolute `plystra`
+executable (`plystra.exe` on Windows), then run:
+
+```powershell
+go test -tags=integration ./cmd/plystra-data -run '^TestPublicGenerateWithCoreCLI$' -count=1 -timeout=600s
+```
+
+This test serves the current Data source through a disposable versioned file
+proxy and an isolated Module Cache, without a consumer `replace`. It runs the
+public Data command and real Core Resource inspection from an absent
+`dataaccess/` tree, checks DISTINCT, NOT and named LIMIT/OFFSET SQL, verifies
+the generated provider and database contracts are discovered, and Go-builds the
+installed provider, with ordinary and race-instrumented Data commands and
+provider builds in separate subtests. Idempotent generation, `generate --check`
+and extra-file drift refusals preserve file inventory, contents, identities,
+modification times and modes. Authored initialization and malformed
+application tests never execute. This is generation/discovery acceptance;
+it does not contact PostgreSQL or establish application runtime or release
+consumption from a public module proxy.
+
 Generated SELECT, mutation and atomic-plan consumer checks compile the emitted
 provider and call its public Resource contract in normal and race modes:
 
