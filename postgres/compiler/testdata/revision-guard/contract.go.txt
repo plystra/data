@@ -1,6 +1,9 @@
 package contract
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 //plystra:resource revision.access/v1
 type Resource interface {
@@ -9,6 +12,8 @@ type Resource interface {
 	AdvanceDirect(context.Context, Expected) (State, error)
 	Advance(context.Context, Change) (Written, error)
 	AdvanceChecked(context.Context, Change) (Written, error)
+	Claim(context.Context, ClaimRequest) (Written, error)
+	ReadAvailability(context.Context, Key) (*Availability, error)
 	Receipts(context.Context, Empty) ([]Receipt, error)
 }
 
@@ -35,4 +40,18 @@ type Written struct {
 type Receipt struct {
 	ID       int64
 	Revision int64
+}
+
+type ClaimRequest struct {
+	ID       int64
+	At       time.Time
+	Receipt  int64
+	Delivery int64
+}
+
+type Availability struct {
+	ID        int64
+	Revision  int64
+	Available bool
+	ExpiresAt time.Time
 }

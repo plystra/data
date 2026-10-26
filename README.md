@@ -1173,11 +1173,12 @@ aggregate input counts, all three result cardinalities, and atomic-plan output.
 This is generic relational intent; application scope and authority remain
 explicit application predicates.
 
-Expected-revision acceptance stages real authored declarations, validates framed
-analysis/emission and deterministic SQL, and builds the generated provider:
+Revision and conditional-claim acceptance stages real authored declarations,
+validates framed analysis/emission and deterministic SQL, and builds the
+generated provider:
 
 ```powershell
-go test ./postgres/compiler -run '^TestGeneratedRevisionGuardBuildsFromSource$' -count=1
+go test ./postgres/compiler -run '^(TestGeneratedRevisionGuardBuildsFromSource|TestGeneratedConditionalClaimRejectsInvalidSource)$' -count=1
 go test -tags=integration ./postgres/compiler -run '^TestGeneratedRevisionGuardPostgres$' -count=1
 ```
 
@@ -1197,6 +1198,18 @@ The same fixture also exercises a four-statement plan with separate lookup and
 revision guards. It verifies failed statement IDs, distinct caller-selected
 semantic codes, retained category/completion facts, rollback of earlier receipt
 writes and valid later reuse of the receipt key.
+Its conditional-claim plan changes an available, unexpired record exactly once,
+binds its returned revision into two later writes, and retains one committed
+winner under observed contention. A sequential second claim, a missing record,
+and timestamps at or after expiry reject without partial output or receipts.
+A unique conflict in the final INSERT rolls back the earlier receipt, claim
+and result write; a subsequent valid invocation can claim the same record and
+reuse the rolled-back keys. Separate records and the instant one microsecond
+before expiry provide positive controls. These authored predicates do not
+implement credential policy: domains own trusted time, credential binding and
+consumption semantics. Source controls reject an incompatible assignment,
+wrong request timestamp type and missing exact affected-row assertion before
+emit preparation.
 
 The public protocol and error-provenance checks can be run independently:
 

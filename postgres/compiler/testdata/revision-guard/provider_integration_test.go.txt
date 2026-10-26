@@ -24,6 +24,9 @@ import (
 //go:embed guard.sql
 var guardSQL string
 
+//go:embed claim.sql
+var claimSQL string
+
 func TestGeneratedRevisionGuard(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
@@ -78,7 +81,7 @@ func TestGeneratedRevisionGuard(t *testing.T) {
 			err error
 		}
 		results := make(chan outcome, 2)
-		release := blockRevision(t, ctx, 1, 7)
+		release := blockStatement(t, ctx, guardSQL, int64(7), int64(1))
 		defer release()
 		for range 2 {
 			go func() {
@@ -86,7 +89,7 @@ func TestGeneratedRevisionGuard(t *testing.T) {
 				results <- outcome{row, err}
 			}()
 		}
-		awaitRevisionWaiters(t, ctx)
+		awaitStatementWaiters(t, ctx, guardSQL)
 		release()
 		wins, failures := 0, 0
 		for range 2 {
@@ -125,7 +128,7 @@ func TestGeneratedRevisionGuard(t *testing.T) {
 			err     error
 		}
 		results := make(chan outcome, 2)
-		release := blockRevision(t, ctx, 2, 7)
+		release := blockStatement(t, ctx, guardSQL, int64(7), int64(2))
 		defer release()
 		for _, receipt := range []int64{101, 102} {
 			go func(receipt int64) {
@@ -133,7 +136,7 @@ func TestGeneratedRevisionGuard(t *testing.T) {
 				results <- outcome{receipt, row, err}
 			}(receipt)
 		}
-		awaitRevisionWaiters(t, ctx)
+		awaitStatementWaiters(t, ctx, guardSQL)
 		release()
 		var winner, loser int64
 		for range 2 {
@@ -234,9 +237,116 @@ func TestGeneratedRevisionGuard(t *testing.T) {
 			t.Fatalf("checked result binding: %#v, %v", receipts, err)
 		}
 	})
+	t.Run("single conditional claim", func(t *testing.T) {
+		at := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
+		expires := time.Date(2050, 1, 1, 0, 0, 0, 0, time.UTC)
+		for _, id := range []int64{6, 7, 8, 9} {
+			if count, err := resource.Create(ctx, contract.State{ID: id, Revision: 7}); err != nil || count != 1 {
+				t.Fatal("create available record failed", err)
+			}
+		}
+		checkAvailability := func(t *testing.T, id, revision int64, available bool) {
+			t.Helper()
+			row, err := resource.ReadAvailability(ctx, contract.Key{ID: id})
+			if err != nil || row == nil || row.ID != id || row.Revision != revision || row.Available != available || !row.ExpiresAt.Equal(expires) {
+				t.Fatalf("persisted availability: %#v, %v", row, err)
+			}
+		}
+		checkReceipts := func(t *testing.T, want []contract.Receipt) {
+			t.Helper()
+			rows, err := resource.Receipts(ctx, contract.Empty{})
+			if err != nil {
+				t.Fatal("read claim receipts failed", err)
+			}
+			var actual []contract.Receipt
+			for _, row := range rows {
+				if row.ID >= 300 {
+					actual = append(actual, row)
+				}
+			}
+			if !reflect.DeepEqual(actual, want) {
+				t.Fatalf("claim receipts: %#v, want %#v", actual, want)
+			}
+		}
+		type outcome struct {
+			receipt int64
+			row     contract.Written
+			err     error
+		}
+		results := make(chan outcome, 2)
+		release := blockStatement(t, ctx, claimSQL, at, int64(6))
+		defer release()
+		for _, receipt := range []int64{301, 302} {
+			go func(receipt int64) {
+				row, err := resource.Claim(ctx, contract.ClaimRequest{ID: 6, At: at, Receipt: receipt, Delivery: receipt + 100})
+				results <- outcome{receipt, row, err}
+			}(receipt)
+		}
+		awaitStatementWaiters(t, ctx, claimSQL)
+		release()
+		var winner, loser int64
+		for range 2 {
+			select {
+			case result := <-results:
+				var failed *database.StatementError
+				if result.err == nil && result.row == (contract.Written{ID: 6, Revision: 8, Receipt: result.receipt}) && winner == 0 {
+					winner = result.receipt
+				} else if errors.Is(result.err, database.ErrConcurrent) && errors.As(result.err, &failed) && failed.StatementID == "claim" && result.row == (contract.Written{}) && loser == 0 {
+					loser = result.receipt
+				} else {
+					t.Fatalf("contended claim: %#v, %v", result.row, result.err)
+				}
+			case <-ctx.Done():
+				t.Fatal("conditional claims did not finish")
+			}
+		}
+		if winner == 0 || loser == 0 {
+			t.Fatal("conditional claim did not have one winner and one loser")
+		}
+		checkAvailability(t, 6, 8, false)
+		checkAvailability(t, 7, 7, true)
+		checkReceipts(t, []contract.Receipt{{ID: winner, Revision: 8}, {ID: winner + 100, Revision: 8}})
+		for _, test := range []struct {
+			name      string
+			request   contract.ClaimRequest
+			statement string
+			category  error
+		}{
+			{"already claimed", contract.ClaimRequest{ID: 6, At: at, Receipt: loser, Delivery: loser + 100}, "claim", database.ErrNotFound},
+			{"deadline equality", contract.ClaimRequest{ID: 9, At: expires, Receipt: 303, Delivery: 403}, "claim", database.ErrNotFound},
+			{"expired", contract.ClaimRequest{ID: 9, At: expires.Add(time.Microsecond), Receipt: 304, Delivery: 404}, "claim", database.ErrNotFound},
+			{"missing record", contract.ClaimRequest{ID: 99, At: at, Receipt: 303, Delivery: 403}, "claim", database.ErrNotFound},
+			{"later write", contract.ClaimRequest{ID: 8, At: at, Receipt: 305, Delivery: winner}, "publish", database.ErrConflict},
+		} {
+			t.Run(test.name, func(t *testing.T) {
+				row, err := resource.Claim(ctx, test.request)
+				var failed *database.StatementError
+				if !errors.Is(err, test.category) || !errors.As(err, &failed) || failed.StatementID != test.statement || row != (contract.Written{}) {
+					t.Fatalf("rejected claim: %#v, %v", row, err)
+				}
+				checkAvailability(t, 6, 8, false)
+				checkAvailability(t, 8, 7, true)
+				checkAvailability(t, 9, 7, true)
+				checkReceipts(t, []contract.Receipt{{ID: winner, Revision: 8}, {ID: winner + 100, Revision: 8}})
+			})
+		}
+		for _, request := range []contract.ClaimRequest{
+			{ID: 7, At: at, Receipt: loser, Delivery: loser + 100},
+			{ID: 8, At: at, Receipt: 305, Delivery: 405},
+			{ID: 9, At: expires.Add(-time.Microsecond), Receipt: 304, Delivery: 404},
+		} {
+			row, err := resource.Claim(ctx, request)
+			if err != nil || row != (contract.Written{ID: request.ID, Revision: 8, Receipt: request.Receipt}) {
+				t.Fatalf("valid claim after rollback: %#v, %v", row, err)
+			}
+			checkAvailability(t, request.ID, 8, false)
+		}
+		checkReceipts(t, []contract.Receipt{{ID: 301, Revision: 8}, {ID: 302, Revision: 8}, {ID: 304, Revision: 8}, {ID: 305, Revision: 8},
+			{ID: 401, Revision: 8}, {ID: 402, Revision: 8}, {ID: 404, Revision: 8}, {ID: 405, Revision: 8}})
+	})
 }
 
-func blockRevision(t *testing.T, ctx context.Context, id, expected int64) func() {
+func blockStatement(t *testing.T, ctx context.Context, sql string, args ...any) func() {
 	t.Helper()
 	connection, err := pgx.Connect(ctx, os.Getenv("PLYSTRA_CHECK_DATABASE_URL"))
 	if err != nil {
@@ -249,7 +359,7 @@ func blockRevision(t *testing.T, ctx context.Context, id, expected int64) func()
 	}
 	// Execute the compiled UPDATE only to hold its row lock; rollback restores the authored seed.
 	t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
-	if tag, err := tx.Exec(ctx, guardSQL, expected, id); err != nil || tag.RowsAffected() != 1 {
+	if tag, err := tx.Exec(ctx, sql, args...); err != nil || tag.RowsAffected() != 1 {
 		t.Fatal("compiled test blocker failed", err)
 	}
 	released := false
@@ -263,7 +373,7 @@ func blockRevision(t *testing.T, ctx context.Context, id, expected int64) func()
 	}
 }
 
-func awaitRevisionWaiters(t *testing.T, parent context.Context) {
+func awaitStatementWaiters(t *testing.T, parent context.Context, sql string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
@@ -276,8 +386,8 @@ func awaitRevisionWaiters(t *testing.T, parent context.Context) {
 	defer ticker.Stop()
 	for {
 		var blocked int
-		if err := observer.QueryRow(ctx, `SELECT count(*) FROM pg_catalog.pg_stat_activity WHERE datname = current_database() AND application_name = 'revision-contenders' AND wait_event_type = 'Lock' AND query = $1`, guardSQL).Scan(&blocked); err != nil {
-			t.Fatal("observe contended revisions failed")
+		if err := observer.QueryRow(ctx, `SELECT count(*) FROM pg_catalog.pg_stat_activity WHERE datname = current_database() AND application_name = 'revision-contenders' AND wait_event_type = 'Lock' AND query = $1`, sql).Scan(&blocked); err != nil {
+			t.Fatal("observe contended statements failed")
 		}
 		if blocked == 2 {
 			return
@@ -285,7 +395,7 @@ func awaitRevisionWaiters(t *testing.T, parent context.Context) {
 		select {
 		case <-ticker.C:
 		case <-ctx.Done():
-			t.Fatalf("expected two overlapping revision updates, observed %d", blocked)
+			t.Fatalf("expected two overlapping conditional updates, observed %d", blocked)
 		}
 	}
 }

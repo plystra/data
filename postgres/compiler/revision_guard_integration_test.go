@@ -22,15 +22,19 @@ func TestGeneratedRevisionGuardPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeAggregateFile(t, directory, "checks/provider_integration_test.go", consumer)
-	found := false
+	found := 0
 	for _, artifact := range emitted.Output.Artifacts {
 		if artifact.Query != nil && artifact.Query.ID == "advance" {
 			writeAggregateFile(t, directory, "checks/guard.sql", artifact.Bytes)
-			found = true
+			found++
+		}
+		if artifact.Query != nil && artifact.Query.ID == "claim" {
+			writeAggregateFile(t, directory, "checks/claim.sql", artifact.Bytes)
+			found++
 		}
 	}
-	if !found {
-		t.Fatal("missing compiled revision guard for contention coordination")
+	if found != 2 {
+		t.Fatal("missing compiled revision or availability guard for contention coordination")
 	}
 	members := aggregateSchemaMembers(response.Output.Roots)
 	for i := range members {
