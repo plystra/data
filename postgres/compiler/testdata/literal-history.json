@@ -1,0 +1,74 @@
+{
+  "SourceCommit": "73048ba3a91498d194ed7c902fde3dbcd55eabe0",
+  "Member": {
+    "MemberID": "literals.records/v1",
+    "Resource": "database.primary",
+    "Model": {
+      "namespace": "literals",
+      "migrations": [
+        {
+          "id": "initial",
+          "version": 1,
+          "snapshot": [
+            {
+              "namespace": "literals",
+              "tables": [
+                {
+                  "id": "records",
+                  "columns": [
+                    {
+                      "id": "value",
+                      "type": "int64",
+                      "default": {
+                        "kind": "int64",
+                        "set": true,
+                        "string": "ignored",
+                        "int64": 7
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "operations": [
+            {
+              "kind": "create-table",
+              "table": {
+                "symbol": "records"
+              },
+              "column": {
+                "id": "",
+                "type": "",
+                "default": {
+                  "kind": "",
+                  "set": false
+                }
+              },
+              "index": {
+                "id": "",
+                "columns": null
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "Artifacts": [
+    {
+      "definition": {
+        "identity": {
+          "member": "literals.records/v1",
+          "name": "initial"
+        },
+        "version": 1,
+        "logical_digest": "sha256:020c42eea7a741c8c27c5610827b44b842bf5769082d630d8194cffb902ca718",
+        "artifact_digest": "sha256:65f6f3ea4b3f69d8b3b93ff847c31de2932febff16321237343ed8ab31224299",
+        "compiler": "data@73048ba3a91498d194ed7c902fde3dbcd55eabe0",
+        "backend": "postgres/v1"
+      },
+      "sql": "-- plystra.data.postgres-migration/v1 literals.records/v1#initial\nCREATE SCHEMA IF NOT EXISTS \"literals\";\nCREATE TABLE \"literals\".\"records\" (\n    \"value\" BIGINT NOT NULL DEFAULT 7\n);\n\n"
+    }
+  ]
+}

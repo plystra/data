@@ -98,6 +98,12 @@ type Value struct {
 	Bytes     string     `json:"bytes,omitempty"`
 }
 
+// ValidateLiteral validates a present scalar literal without parameter references
+// or payload fields belonging to a different scalar kind.
+func (value Value) ValidateLiteral() error {
+	return validateClosedLiteral(value, value.Kind)
+}
+
 func String(value string) Value   { return Value{Kind: TypeString, Set: true, String: value} }
 func Int64(value int64) Value     { return Value{Kind: TypeInt64, Set: true, Int64: value} }
 func Uint64(value uint64) Value   { return Value{Kind: TypeUint64, Set: true, Uint64: value} }
@@ -630,6 +636,13 @@ func validateModel(model *Model) error {
 		tables[table.ID] = table
 		if err := validateTable(table); err != nil {
 			return err
+		}
+		for _, column := range table.Columns {
+			if column.Default.Set {
+				if err := column.Default.ValidateLiteral(); err != nil {
+					return fmt.Errorf("table %s column %s default: %w", table.ID, column.ID, err)
+				}
+			}
 		}
 	}
 	queries := make(map[string]Query, len(model.Queries))
@@ -1467,9 +1480,7 @@ func validateClosedLiteral(value Value, kind ScalarType) error {
 		closed.Int64 = value.Int64
 	case TypeUint64:
 		closed.Uint64 = value.Uint64
-	case TypeString:
-		closed.String = value.String
-	case TypeUUID, TypeTimestamp:
+	case TypeString, TypeUUID, TypeTimestamp:
 		closed.String = value.String
 	default:
 		return fmt.Errorf("%w: literal type %q", ErrUnsupported, kind)
@@ -1523,7 +1534,7 @@ func validateQueryValue(value Value, parameters map[string]ScalarType) error {
 		return fmt.Errorf("%w: query value is missing", ErrInvalidSchema)
 	}
 	if value.Parameter == "" {
-		return validateValue(value)
+		return value.ValidateLiteral()
 	}
 	if !validSymbol(value.Parameter) || !validScalar(value.Kind) {
 		return fmt.Errorf("%w: invalid parameter reference", ErrInvalidSchema)

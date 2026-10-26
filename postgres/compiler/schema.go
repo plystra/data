@@ -326,6 +326,9 @@ func defaultSQL(columnType declaration.ScalarType, value declaration.Value) (str
 	if value.Kind != columnType {
 		return "", fmt.Errorf("value kind %q does not match column type %q", value.Kind, columnType)
 	}
+	if err := value.ValidateLiteral(); err != nil {
+		return "", err
+	}
 	switch value.Kind {
 	case declaration.TypeBool:
 		if value.Bool {

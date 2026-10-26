@@ -70,6 +70,11 @@ tables, queries, CHECKs, atomic-plan bindings, frozen migration snapshots and
 added columns. Invalid text fails normalization and source analysis before
 emission. Empty strings, quotes, backslashes and other valid UTF-8 remain
 supported; binary values continue to preserve zero bytes through the bytes codec.
+Current table defaults and query literals also reject payload fields from a
+different scalar kind, invalid hexadecimal bytes, and non-finite floats during
+normalization and source analysis. Zero and empty scalar values remain present.
+`declaration.Value.ValidateLiteral` exposes the same closed-literal validation
+to programmatic callers; parameter references are not literals.
 Runtime `database.Argument` and `database.Value` JSON encode a nonzero
 `Timestamp` as `{"seconds": -1, "nanoseconds": 123456000}`, using signed Unix
 seconds and nanoseconds in `[0, 999999999]`. Both integer fields are required;
@@ -283,6 +288,10 @@ today's model and later operations cannot supply missing historical keys.
 Fresh migration lowering validates only the physical names emitted or referenced
 by its operations, and rejects duplicate relations emitted within that artifact.
 Unused snapshot names and target-key evidence IDs are not emitted SQL names.
+Fresh SQL lowering validates each emitted default as a closed scalar literal
+after retained-artifact verification and reuse. Historical snapshots keep their
+authored payload fields and logical digests, including fields an earlier compiler
+ignored; this does not permit those fields in current defaults or new SQL.
 Retained migration SQL and its original compiler identity remain unchanged.
 Snapshot tables, namespaces, imported references, and operation fields are
 validated and included in the immutable logical migration digest.
