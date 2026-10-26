@@ -661,6 +661,16 @@ func validateModel(model *Model) error {
 		if err := validateTable(table); err != nil {
 			return err
 		}
+		for _, constraint := range table.Constraints {
+			if constraint.Kind == ConstraintPrimaryKey {
+				for _, id := range constraint.Columns {
+					column, _ := tableColumn(table, id)
+					if column.Nullable {
+						return fmt.Errorf("%w: table %q primary key %q column %q is nullable", ErrInvalidSchema, table.ID, constraint.ID, id)
+					}
+				}
+			}
+		}
 		for _, column := range table.Columns {
 			if column.Default.Set {
 				if err := column.Default.ValidateLiteral(); err != nil {

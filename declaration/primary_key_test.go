@@ -2,6 +2,7 @@ package declaration_test
 
 import (
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -50,6 +51,66 @@ func TestNormalizePrimaryKeyCardinality(t *testing.T) {
 				})
 			}
 		})
+	}
+}
+
+func TestNormalizeRejectsNullablePrimaryKeys(t *testing.T) {
+	for _, scalar := range []declaration.ScalarType{declaration.TypeBool, declaration.TypeBytes, declaration.TypeFloat64, declaration.TypeInt64, declaration.TypeUint64, declaration.TypeString, declaration.TypeUUID, declaration.TypeTimestamp} {
+		for _, key := range [][]string{{"id"}, {"other", "id"}, {"id", "other"}} {
+			t.Run(string(scalar)+"/"+strings.Join(key, ","), func(t *testing.T) {
+				table := declaration.Table{ID: "records", Columns: []declaration.Column{{ID: "id", Type: scalar, Nullable: true}, {ID: "other", Type: declaration.TypeInt64}},
+					Constraints: []declaration.Constraint{{ID: "records-key", Kind: declaration.ConstraintPrimaryKey, Columns: key}}}
+				member := declaration.Member[declaration.NoAccess]{Namespace: "keys", Tables: []declaration.Table{table}}
+				model, err := member.Normalize()
+				if !errors.Is(err, declaration.ErrInvalidSchema) || !reflect.DeepEqual(model, declaration.Model{}) || !strings.Contains(err.Error(), `primary key "records-key" column "id"`) {
+					t.Fatalf("nullable primary key accepted or lost context: %#v, %v", model, err)
+				}
+				if digest, err := member.Digest(); !errors.Is(err, declaration.ErrInvalidSchema) || digest != "" {
+					t.Fatalf("nullable primary key received a digest: %s, %v", digest, err)
+				}
+				if !table.Columns[0].Nullable {
+					t.Fatal("validation changed authored nullability")
+				}
+				for _, imported := range []string{"", "other.records/v1"} {
+					member.Tables = nil
+					member.Imports = nil
+					if imported != "" {
+						member.Imports = []string{imported}
+					}
+					member.Migrations = []declaration.Migration{{ID: "initial", Version: 1,
+						Snapshot:   []declaration.MigrationSchema{{Member: imported, Namespace: "keys", Tables: []declaration.Table{table}}},
+						Operations: []declaration.MigrationOperation{{Kind: declaration.MigrationCreateTable, Table: declaration.Ref{Member: imported, Symbol: "records"}}},
+					}}
+					model, err := member.Normalize()
+					if err != nil || !model.Migrations[0].Snapshot[0].Tables[0].Columns[0].Nullable {
+						t.Fatal("historical snapshot nullability changed", err)
+					}
+					if digest, err := member.Digest(); err != nil || digest == "" {
+						t.Fatal("historical snapshot lost digest", err)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestNormalizeNullableNonPrimaryColumns(t *testing.T) {
+	for _, kind := range []declaration.ConstraintKind{"", declaration.ConstraintUnique, declaration.ConstraintPrimaryKey} {
+		table := declaration.Table{ID: "records", Columns: []declaration.Column{{ID: "id", Type: declaration.TypeInt64}, {ID: "other", Type: declaration.TypeInt64, Nullable: true}}}
+		if kind != "" {
+			column := "other"
+			if kind == declaration.ConstraintPrimaryKey {
+				column = "id"
+			}
+			table.Constraints = []declaration.Constraint{{ID: "records-key", Kind: kind, Columns: []string{column}}}
+		}
+		member := declaration.Member[declaration.NoAccess]{Namespace: "keys", Tables: []declaration.Table{table}, Queries: []declaration.Query{{
+			ID: "write", Operation: declaration.OperationInsert, Table: declaration.Ref{Symbol: "records"}, Assignments: []declaration.Assignment{{Column: "id", Value: declaration.Int64(1)}, {Column: "other", SetNull: true}},
+		}}}
+		model, err := member.Normalize()
+		if err != nil || !model.Tables[0].Columns[1].Nullable {
+			t.Fatal("nullable non-primary column rejected or changed", err)
+		}
 	}
 }
 

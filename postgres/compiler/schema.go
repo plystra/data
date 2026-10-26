@@ -127,6 +127,17 @@ func writeTable(sql *strings.Builder, member SchemaMember, table declaration.Tab
 	if err := validateTableIdentifiers(table); err != nil {
 		return err
 	}
+	for _, constraint := range table.Constraints {
+		if constraint.Kind == declaration.ConstraintPrimaryKey {
+			for _, id := range constraint.Columns {
+				for _, column := range table.Columns {
+					if column.ID == id && column.Nullable {
+						return fmt.Errorf("%w: table %q primary key %q column %q is nullable", ErrSchemaCompilation, table.ID, constraint.ID, id)
+					}
+				}
+			}
+		}
+	}
 	items := make([]string, 0, len(table.Columns)+len(table.Constraints))
 	for _, column := range table.Columns {
 		columnType, err := postgresType(column.Type)

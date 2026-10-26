@@ -3,11 +3,13 @@
 package compiler_test
 
 import (
+	"errors"
 	"os"
 	"reflect"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/plystra/data/database"
 	"github.com/plystra/data/declaration"
 	"github.com/plystra/data/postgres/compiler"
 )
@@ -101,5 +103,69 @@ WHERE n.nspname='keys' AND t.relname='records' AND c.contype IN ('p','u') GROUP 
 	}
 	if err := rows.Err(); err != nil || !reflect.DeepEqual(keys, map[string][]string{"records-key": {"other", "id"}, "other-key": {"other"}}) {
 		t.Fatalf("key column order changed: %v, %v", keys, err)
+	}
+}
+
+func TestPostgresRetainsHistoricalNullablePrimaryKey(t *testing.T) {
+	ctx, backend := checkDatabase(t)
+	member, history := nullablePrimaryKeyHistory(t)
+	if artifacts, err := compiler.CompileMigrations([]compiler.SchemaMember{member}, "compiler/new", compiler.MigrationHistory{}); !errors.Is(err, compiler.ErrSchemaCompilation) || len(artifacts) != 0 {
+		t.Fatalf("fresh nullable key emitted artifacts: %#v, %v", artifacts, err)
+	}
+	oldCompiler := history.Artifacts[0].Definition.Compiler
+	plan, err := backend.MigrationPlan(ctx, oldCompiler, history.Artifacts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := backend.ApplyMigrations(ctx, oldCompiler, plan.PlanDigest, history.Artifacts); err != nil {
+		t.Fatal("captured pre-fix primary-key SQL failed", err)
+	}
+	observed, err := backend.MigrationPlan(ctx, oldCompiler, history.Artifacts)
+	if err != nil || len(observed.Applied) != 1 {
+		t.Fatal("captured primary-key history missing", err)
+	}
+	history.Applied = observed.Applied
+	conn, err := pgx.Connect(ctx, os.Getenv("PLYSTRA_CHECK_DATABASE_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(ctx)
+	var required int
+	if err := conn.QueryRow(ctx, `SELECT count(*) FROM pg_attribute
+WHERE attrelid='keys.records'::regclass AND attname IN ('id','other') AND attnotnull`).Scan(&required); err != nil || required != 2 {
+		t.Fatalf("historical primary key did not make both columns required: %d, %v", required, err)
+	}
+	appendPrimaryKeyMigration(&member)
+	artifacts, err := compiler.CompileMigrations([]compiler.SchemaMember{member}, "compiler/new", history)
+	if err != nil || len(artifacts) != 2 || !reflect.DeepEqual(artifacts[0], history.Artifacts[0]) {
+		t.Fatal("compiler upgrade changed historical key", err)
+	}
+	plan, err = backend.MigrationPlan(ctx, "compiler/new", artifacts)
+	if err != nil || len(plan.Pending) != 1 {
+		t.Fatal("additive upgrade rejected", err)
+	}
+	if _, err := backend.ApplyMigrations(ctx, "compiler/new", plan.PlanDigest, artifacts); err != nil {
+		t.Fatal("additive upgrade failed", err)
+	}
+	member.Model.Tables = []declaration.Table{{ID: "records", Columns: []declaration.Column{{ID: "id", Type: declaration.TypeInt64}, {ID: "other", Type: declaration.TypeInt64}, {ID: "label", Type: declaration.TypeString, Nullable: true}},
+		Constraints: []declaration.Constraint{{ID: "records-key", Kind: declaration.ConstraintPrimaryKey, Columns: []string{"other", "id"}}},
+	}}
+	member.Model.Queries = []declaration.Query{{ID: "write", Operation: declaration.OperationInsert, Table: declaration.Ref{Symbol: "records"},
+		Assignments: []declaration.Assignment{{Column: "id", Value: declaration.Int64(7)}, {Column: "other", Value: declaration.Int64(8)}, {Column: "label", SetNull: true}},
+		Returning:   []declaration.Projection{{Column: "id"}, {Column: "other"}, {Column: "label"}},
+		Results:     []declaration.ResultField{{ID: "id", Source: "id", Type: declaration.TypeInt64}, {ID: "other", Source: "other", Type: declaration.TypeInt64}, {ID: "label", Source: "label", Type: declaration.TypeString, Nullable: true}},
+	}}
+	member.Model.Plans = []declaration.Plan{{ID: "write-plan", Statements: []declaration.PlanStatement{{ID: "write", Query: declaration.Ref{Symbol: "write"}, Cardinality: declaration.CardinalityExactlyOne, Affected: declaration.AffectedRows{Set: true, Min: 1, Max: 1}}}}}
+	plans, err := compiler.CompilePlans([]compiler.SchemaMember{member})
+	if err != nil || len(plans) != 1 {
+		t.Fatal("correct current primary-key model rejected", err)
+	}
+	result, err := backend.Exec(ctx, plans[0].Plan)
+	if err != nil || len(result.Statements) != 1 || len(result.Statements[0].Rows) != 1 || !reflect.DeepEqual(result.Statements[0].Rows[0], []database.Value{database.Int64Argument(7), database.Int64Argument(8), database.NullArgument()}) {
+		t.Fatalf("corrected key or nullable non-key write failed: %#v, %v", result, err)
+	}
+	final, err := backend.MigrationPlan(ctx, "compiler/new", artifacts)
+	if err != nil || len(final.Applied) != 2 || final.Applied[0] != observed.Applied[0] {
+		t.Fatal("upgrade rewrote historical identity", err)
 	}
 }

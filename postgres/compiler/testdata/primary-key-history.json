@@ -1,0 +1,95 @@
+{
+  "SourceCommit": "ebc1d20510d5817086657d1978cecb1a00aa5c10",
+  "Member": {
+    "MemberID": "keys.records/v1",
+    "Resource": "database.primary",
+    "Model": {
+      "namespace": "keys",
+      "migrations": [
+        {
+          "id": "initial",
+          "version": 1,
+          "snapshot": [
+            {
+              "namespace": "keys",
+              "tables": [
+                {
+                  "id": "records",
+                  "columns": [
+                    {
+                      "id": "id",
+                      "type": "int64",
+                      "nullable": true,
+                      "default": {
+                        "kind": "",
+                        "set": false
+                      }
+                    },
+                    {
+                      "id": "other",
+                      "type": "int64",
+                      "nullable": true,
+                      "default": {
+                        "kind": "",
+                        "set": false
+                      }
+                    }
+                  ],
+                  "constraints": [
+                    {
+                      "id": "records-key",
+                      "kind": "primary-key",
+                      "columns": [
+                        "other",
+                        "id"
+                      ],
+                      "referenced_table": {
+                        "symbol": ""
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "operations": [
+            {
+              "kind": "create-table",
+              "table": {
+                "symbol": "records"
+              },
+              "column": {
+                "id": "",
+                "type": "",
+                "default": {
+                  "kind": "",
+                  "set": false
+                }
+              },
+              "index": {
+                "id": "",
+                "columns": null
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "Artifacts": [
+    {
+      "definition": {
+        "identity": {
+          "member": "keys.records/v1",
+          "name": "initial"
+        },
+        "version": 1,
+        "logical_digest": "sha256:40f831f9534d660051ecbb9e4bcda146b875ed7b9f209718a760f7d3d80a9807",
+        "artifact_digest": "sha256:e38c2b1fcf95afc2dbc3cbbb5c195c34eebbb9945f35445a5a6246768af7dd18",
+        "compiler": "data@ebc1d20510d5817086657d1978cecb1a00aa5c10",
+        "backend": "postgres/v1"
+      },
+      "sql": "-- plystra.data.postgres-migration/v1 keys.records/v1#initial\nCREATE SCHEMA IF NOT EXISTS \"keys\";\nCREATE TABLE \"keys\".\"records\" (\n    \"id\" BIGINT,\n    \"other\" BIGINT,\n    CONSTRAINT \"records-key\" PRIMARY KEY (\"other\", \"id\")\n);\n\n"
+    }
+  ]
+}

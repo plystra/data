@@ -39,6 +39,7 @@ func TestGeneratedNullAssignmentsRejectInvalidSource(t *testing.T) {
 		name, from, to string
 		code           analyzer.DiagnosticCode
 	}{
+		{"nullable imported primary key", `ID: "id", Type: "int64"`, `ID: "id", Type: "int64", Nullable: true`, analyzer.CodeInvalidRootShape},
 		{"required imported target", `ID: "label", Type: "string", Nullable: true`, `ID: "label", Type: "string", Nullable: false`, analyzer.CodeTypeCheck},
 		{"missing column", `Column: "label", SetNull: true`, `Column: "missing", SetNull: true`, analyzer.CodeUnresolvedReference},
 		{"mixed value", `Column: "label", SetNull: true`, `Column: "label", SetNull: true, Value: declaration.Value{Kind: "string", Set: true}`, analyzer.CodeInvalidRootShape},

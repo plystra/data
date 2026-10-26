@@ -171,6 +171,15 @@ must list distinct columns. Repeated key columns fail the same validation for
 current tables and local/imported frozen migration tables before emission.
 Keyless tables, additional UNIQUE constraints and repeated index columns remain
 supported.
+Every current primary-key column must explicitly be non-nullable, including
+every component of a composite key. Nullable primary keys fail normalization
+and source analysis without a model or digest; nullable UNIQUE and non-key
+columns remain supported. Fresh CREATE TABLE migration lowering checks the
+same requirement for emitted local/imported tables. Historical snapshot
+nullability, logical digests and verified retained SQL/compiler identities stay
+exact, including earlier SQL where PostgreSQL implicitly made a primary key
+NOT NULL. Correct current declarations independently; additive migrations can
+still use the old frozen tables as evidence without recreating them.
 PostgreSQL table, column, constraint and index names, plus SELECT and RETURNING
 output aliases, are limited to 63 bytes. Compilation rejects longer physical
 names before returning artifacts; it never relies on PostgreSQL truncation.
