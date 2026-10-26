@@ -612,7 +612,13 @@ business meaning from the column name or retry either failure.
 `database.Plan.Validate` accepts only the closed query cardinalities and
 argument kinds (including explicit `ValueNull`). PostgreSQL validates these
 inputs before acquiring a connection or beginning a transaction; unknown or
-empty argument kinds cannot silently become SQL NULL.
+empty argument kinds cannot silently become SQL NULL. Direct `Statement.Args`
+literals, like `Plan.Inputs`, may carry only their selected scalar payload;
+other nonzero fields or an unrelated non-nil byte slice are rejected with
+`ErrInvalidPlan`. Explicit NULL carries no payload and remains distinct from
+present zero/empty scalars. NULL is still forbidden in `Plan.Inputs`.
+A malformed later argument rejects the complete plan before any earlier
+statement runs, returns no result and has no `StatementError` provenance.
 
 The `protocol` package and `cmd/plystra-data-compiler` provide the bounded
 `plystra.data-analyze/v1` phase. Requests carry an exact compiler identity,

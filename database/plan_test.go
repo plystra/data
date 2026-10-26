@@ -3,6 +3,7 @@ package database_test
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/plystra/data/database"
 )
@@ -49,14 +50,25 @@ func TestPlanValidateAcceptsQueryAndMutation(t *testing.T) {
 }
 
 func TestPlanValidateAcceptsClosedArgumentKinds(t *testing.T) {
+	arguments := []database.Argument{
+		database.NullArgument(), database.StringArgument(""), database.StringArgument("text"),
+		database.Int64Argument(0), database.Int64Argument(-1), database.Uint64Argument(0), database.Uint64Argument(^uint64(0)),
+		database.UUIDArgument([16]byte{}), database.UUIDArgument([16]byte{1}),
+		database.TimestampArgument(time.Time{}), database.TimestampArgument(time.Date(-1, 12, 31, 23, 0, 0, 0, time.UTC)),
+		database.Float64Argument(0), database.Float64Argument(1.5), database.BoolArgument(false), database.BoolArgument(true),
+		database.BytesArgument(nil), database.BytesArgument([]byte{}), database.BytesArgument([]byte{0}), {Kind: database.ValueBytes},
+	}
 	for _, cardinality := range []database.Cardinality{database.CardinalityExactlyOne, database.CardinalityZeroOrOne, database.CardinalityMany} {
 		plan := database.Plan{Statements: []database.Statement{{
 			ID: "read", SQL: "SELECT $1", ReturnsRows: true, Cardinality: cardinality,
-			Args: []database.Argument{database.NullArgument(), database.StringArgument(""), database.Int64Argument(0), database.Float64Argument(0), database.BoolArgument(false), database.BytesArgument(nil)},
+			Args: arguments,
 		}}}
 		if err := plan.Validate(); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err := (database.Plan{Statements: []database.Statement{{ID: "write", SQL: "INSERT INTO records VALUES ($1)", Affected: database.ExactAffectedRows(1), Args: arguments}}}).Validate(); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -72,5 +84,44 @@ func TestBytesArgumentOwnsNonNullScalar(t *testing.T) {
 	value[0] = 'X'
 	if string(argument.Bytes) != "original" {
 		t.Fatal("argument aliases caller bytes")
+	}
+}
+
+func TestPlanValidateRejectsMixedStatementLiteralPayloads(t *testing.T) {
+	for _, kind := range []database.ValueKind{
+		database.ValueNull, database.ValueString, database.ValueInt64, database.ValueUint64,
+		database.ValueUUID, database.ValueTimestamp, database.ValueFloat64, database.ValueBool, database.ValueBytes,
+	} {
+		for _, payload := range []struct {
+			kind database.ValueKind
+			set  func(*database.Argument)
+		}{
+			{database.ValueString, func(a *database.Argument) { a.String = "unconsumed" }},
+			{database.ValueInt64, func(a *database.Argument) { a.Int64 = 1 }},
+			{database.ValueUint64, func(a *database.Argument) { a.Uint64 = 1 }},
+			{database.ValueUUID, func(a *database.Argument) { a.UUID[0] = 1 }},
+			{database.ValueTimestamp, func(a *database.Argument) { a.Timestamp = time.Unix(1, 0) }},
+			{database.ValueFloat64, func(a *database.Argument) { a.Float64 = 1 }},
+			{database.ValueBool, func(a *database.Argument) { a.Bool = true }},
+			{database.ValueBytes, func(a *database.Argument) { a.Bytes = []byte{} }},
+		} {
+			if kind == payload.kind {
+				continue
+			}
+			t.Run(string(kind)+"/"+string(payload.kind), func(t *testing.T) {
+				argument := database.Argument{Kind: kind}
+				payload.set(&argument)
+				for _, returnsRows := range []bool{false, true} {
+					statement := database.Statement{ID: "write", SQL: "INSERT INTO records VALUES ($1, $2)", Affected: database.ExactAffectedRows(1)}
+					if returnsRows {
+						statement = database.Statement{ID: "read", SQL: "SELECT $1, $2", ReturnsRows: true, Cardinality: database.CardinalityMany}
+					}
+					statement.Args = []database.Argument{database.Int64Argument(0), argument}
+					if err := (database.Plan{Statements: []database.Statement{statement}}).Validate(); !errors.Is(err, database.ErrInvalidPlan) {
+						t.Fatalf("mixed %s argument accepted (returns rows %t): %v", kind, returnsRows, err)
+					}
+				}
+			})
+		}
 	}
 }

@@ -16,6 +16,8 @@ func TestExecRejectsInvalidInputsBeforePoolAcquisition(t *testing.T) {
 		{ID: "read", SQL: "SELECT 1", ReturnsRows: true, Cardinality: "unknown"},
 		{ID: "read", SQL: "SELECT $1", ReturnsRows: true, Cardinality: database.CardinalityMany, Args: []database.Argument{{Kind: "unknown"}}},
 		{ID: "write", SQL: "INSERT INTO records VALUES ($1)", Affected: database.ExactAffectedRows(1), Args: []database.Argument{{}}},
+		{ID: "read", SQL: "SELECT $1", ReturnsRows: true, Cardinality: database.CardinalityMany, Args: []database.Argument{{Kind: database.ValueString, String: "text", Int64: 1}}},
+		{ID: "write", SQL: "INSERT INTO records VALUES ($1)", Affected: database.ExactAffectedRows(1), Args: []database.Argument{{Kind: database.ValueNull, Bytes: []byte{}}}},
 	} {
 		result, err := provider.Exec(context.Background(), database.Plan{Statements: []database.Statement{statement}})
 		if !errors.Is(err, database.ErrInvalidPlan) || len(result.Statements) != 0 {

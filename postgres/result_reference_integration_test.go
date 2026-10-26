@@ -28,6 +28,46 @@ func linkedPlan(label string) database.Plan {
 	}}
 }
 
+func TestPostgresRejectsMixedLiteralsBeforeEarlierWrites(t *testing.T) {
+	ctx, provider, conn := migrationDatabase(t)
+	if _, err := conn.Exec(ctx, "CREATE SEQUENCE literal_entry_probe; CREATE TABLE literal_probe (id bigint DEFAULT nextval('literal_entry_probe'), value text NOT NULL)"); err != nil {
+		t.Fatal(err)
+	}
+	plan := database.Plan{Statements: []database.Statement{
+		{ID: "write", SQL: "INSERT INTO literal_probe (value) VALUES ($1)", Args: []database.Argument{database.StringArgument("")}, Affected: database.ExactAffectedRows(1)},
+		{ID: "read", SQL: "SELECT $1::text", ReturnsRows: true, Cardinality: database.CardinalityExactlyOne, ResultColumns: []database.ResultColumn{{Kind: database.ValueString, Nullable: true}}},
+	}}
+	for _, argument := range []database.Argument{
+		{Kind: database.ValueString, String: "private-value", Int64: 1},
+		{Kind: database.ValueNull, Bytes: []byte{}},
+	} {
+		plan.Statements[1].Args = []database.Argument{argument}
+		result, err := provider.Exec(ctx, plan)
+		var failed *database.StatementError
+		if !errors.Is(err, database.ErrInvalidPlan) || errors.As(err, &failed) || len(result.Statements) != 0 || invocation.NewSemanticError("storage_failed", err).Completion() != invocation.CompletionResultKnown {
+			t.Fatalf("malformed later literal entered statement execution: %#v, %v", result, err)
+		}
+		// Sequence advancement survives rollback, so this detects an earlier INSERT
+		// even if a later failure would have rolled the table write back.
+		var called bool
+		var rows int
+		if err := conn.QueryRow(ctx, "SELECT is_called, (SELECT count(*) FROM literal_probe) FROM literal_entry_probe").Scan(&called, &rows); err != nil || called || rows != 0 {
+			t.Fatalf("invalid plan executed an earlier write: called=%t rows=%d err=%v", called, rows, err)
+		}
+	}
+	for _, argument := range []database.Argument{database.StringArgument(""), database.NullArgument()} {
+		plan.Statements[1].Args = []database.Argument{argument}
+		result, err := provider.Exec(ctx, plan)
+		if err != nil || len(result.Statements) != 2 || result.Statements[0].AffectedRows != 1 || len(result.Statements[1].Rows) != 1 || len(result.Statements[1].Rows[0]) != 1 {
+			t.Fatalf("valid literal did not commit: %#v, %v", result, err)
+		}
+		value := result.Statements[1].Rows[0][0]
+		if value.Kind != argument.Kind || value.String != argument.String {
+			t.Fatalf("empty text and NULL were conflated: %#v", value)
+		}
+	}
+}
+
 func TestPostgresEarlierResultBindingsCommitAndRollback(t *testing.T) {
 	ctx, provider, conn := migrationDatabase(t)
 	if _, err := conn.Exec(ctx, "CREATE TABLE parents (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, label text NOT NULL, active bool NOT NULL, score double precision NOT NULL, token bytea NOT NULL); CREATE TABLE children (id bigint PRIMARY KEY REFERENCES parents(id), label text NOT NULL, active bool NOT NULL, score double precision NOT NULL, token bytea NOT NULL)"); err != nil {

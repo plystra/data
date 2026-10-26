@@ -199,6 +199,10 @@ func (p Plan) Validate() error {
 					return err
 				}
 			}
+			if argument.FromInput == nil && argument.FromResult == nil && !validLiteral(argument) &&
+				(argument.Kind != ValueNull || !emptyPayload(argument)) {
+				return fmt.Errorf("%w: statement %s literal argument", ErrInvalidPlan, statement.ID)
+			}
 		}
 		previous[statement.ID] = statement
 	}
