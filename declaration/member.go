@@ -731,9 +731,16 @@ func validateTable(table Table) error {
 		if constraint.Kind != ConstraintPrimaryKey && constraint.Kind != ConstraintUnique && constraint.Kind != ConstraintForeignKey {
 			return fmt.Errorf("%w: constraint %q", ErrUnsupported, constraint.Kind)
 		}
+		keyColumns := map[string]struct{}{}
 		for _, column := range constraint.Columns {
 			if _, exists := columns[column]; !exists {
 				return fmt.Errorf("%w: constraint column %q", ErrReference, column)
+			}
+			if constraint.Kind == ConstraintPrimaryKey || constraint.Kind == ConstraintUnique {
+				if _, exists := keyColumns[column]; exists {
+					return fmt.Errorf("%w: table %q constraint %q repeats key column %q", ErrInvalidSchema, table.ID, constraint.ID, column)
+				}
+				keyColumns[column] = struct{}{}
 			}
 		}
 		if constraint.Kind == ConstraintForeignKey {

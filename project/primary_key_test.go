@@ -18,6 +18,19 @@ import (
 )
 
 func TestPublicCompilerRejectsMultiplePrimaryKeys(t *testing.T) {
+	testPublicCompilerKeyDeclarations(t, "")
+}
+
+func TestPublicCompilerRejectsRepeatedKeyColumns(t *testing.T) {
+	for _, kind := range []string{"primary-key", "unique"} {
+		t.Run(kind, func(t *testing.T) {
+			testPublicCompilerKeyDeclarations(t, kind)
+		})
+	}
+}
+
+func testPublicCompilerKeyDeclarations(t *testing.T, repeatedKind string) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	dataRoot, err := filepath.Abs("..")
@@ -53,6 +66,18 @@ func TestPublicCompilerRejectsMultiplePrimaryKeys(t *testing.T) {
 					kind = "unique"
 				}
 				table := fmt.Sprintf(`{ID:"records",Columns:[]declaration.Column{{ID:"id",Type:"int64"},{ID:"other",Type:"int64"}},Constraints:[]declaration.Constraint{{ID:"records-key",Kind:"primary-key",Columns:[]string{"other","id"}},{ID:"other-key",Kind:%q,Columns:[]string{"other"}}}}`, kind)
+				keySQL := []string{`PRIMARY KEY ("other", "id")`, `UNIQUE ("other")`}
+				if repeatedKind != "" {
+					columns := `"other","id","other"`
+					if valid {
+						columns = `"other","id"`
+					}
+					table = fmt.Sprintf(`{ID:"records",Columns:[]declaration.Column{{ID:"id",Type:"int64"},{ID:"other",Type:"int64"}},Constraints:[]declaration.Constraint{{ID:"records-key",Kind:%q,Columns:[]string{%s}}}}`, repeatedKind, columns)
+					keySQL = []string{`PRIMARY KEY ("other", "id")`}
+					if repeatedKind == "unique" {
+						keySQL = []string{`UNIQUE ("other", "id")`}
+					}
+				}
 				body := "Tables:[]declaration.Table{" + table + "}"
 				if frozen {
 					body = `Migrations:[]declaration.Migration{{ID:"initial",Version:1,Snapshot:[]declaration.MigrationSchema{{Namespace:"keys",Tables:[]declaration.Table{` + table + `}}},Operations:[]declaration.MigrationOperation{{Kind:"create-table",Table:declaration.Ref{Symbol:"records"}}}}}`
@@ -85,7 +110,7 @@ func init(){panic("authored initialization must not execute")}
 				if !valid {
 					var rejected *project.EmitAnalysisError
 					if analyzed.Status != protocol.StatusRejected || analyzed.Output.Valid || len(analyzed.Diagnostics) != 1 || !errors.As(err, &rejected) || request.Schema != "" {
-						t.Fatalf("multiple primary keys reached emission: %#v, %v", analyzed, err)
+						t.Fatalf("invalid keys reached emission: %#v, %v", analyzed, err)
 					}
 					diagnostic := analyzed.Diagnostics[0]
 					if diagnostic.Code != analyzer.CodeInvalidRootShape || diagnostic.MemberID != "keys.records/v1" || diagnostic.Symbol != "Records" || diagnostic.Span.StartLine == 0 || diagnostic.Action == "" {
@@ -103,8 +128,12 @@ func init(){panic("authored initialization must not execute")}
 				}
 				found := false
 				for _, artifact := range emitted.Output.Artifacts {
-					if strings.HasSuffix(artifact.Path, ".sql") && strings.Contains(string(artifact.Bytes), `PRIMARY KEY ("other", "id")`) && strings.Contains(string(artifact.Bytes), `UNIQUE ("other")`) {
-						found = true
+					if strings.HasSuffix(artifact.Path, ".sql") {
+						matches := true
+						for _, key := range keySQL {
+							matches = matches && strings.Contains(string(artifact.Bytes), key)
+						}
+						found = found || matches
 					}
 				}
 				if !found {

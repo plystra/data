@@ -153,8 +153,11 @@ rejects cross-Resource foreign keys before any backend operation.
 Each table may have at most one primary-key constraint, including frozen
 migration tables. Multiple primary keys fail declaration normalization and
 source analysis before emission. A primary key may contain multiple columns;
-its authored column order is preserved. Keyless tables and additional UNIQUE
-constraints remain supported.
+its authored column order is preserved. Every primary-key and UNIQUE constraint
+must list distinct columns. Repeated key columns fail the same validation for
+current tables and local/imported frozen migration tables before emission.
+Keyless tables, additional UNIQUE constraints and repeated index columns remain
+supported.
 PostgreSQL table, column, constraint and index names, plus SELECT and RETURNING
 output aliases, are limited to 63 bytes. Compilation rejects longer physical
 names before returning artifacts; it never relies on PostgreSQL truncation.

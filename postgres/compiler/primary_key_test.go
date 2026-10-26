@@ -2,6 +2,7 @@ package compiler_test
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -66,5 +67,31 @@ func TestCompilePrimaryKeyScopesAndCompositeOrder(t *testing.T) {
 	after, err := declaration.DigestModel(member.Model)
 	if err != nil || before != after || !reflect.DeepEqual(member.Model.Tables[0].Constraints[0].Columns, []string{"other", "id"}) {
 		t.Fatal("compilation mutated authored keys", err)
+	}
+}
+
+func TestCompileRejectsRepeatedKeyColumns(t *testing.T) {
+	for _, kind := range []declaration.ConstraintKind{declaration.ConstraintPrimaryKey, declaration.ConstraintUnique} {
+		for _, frozen := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/snapshot=%t", kind, frozen), func(t *testing.T) {
+				member := primaryKeyMember()
+				member.Model.Tables[0].Constraints = []declaration.Constraint{{ID: "records-key", Kind: kind, Columns: []string{"id", "other", "id"}}}
+				if frozen {
+					member.Model.Migrations = []declaration.Migration{{ID: "initial", Version: 1,
+						Snapshot:   []declaration.MigrationSchema{{Namespace: "keys", Tables: member.Model.Tables}},
+						Operations: []declaration.MigrationOperation{{Kind: declaration.MigrationCreateTable, Table: declaration.Ref{Symbol: "records"}}},
+					}}
+					member.Model.Tables = nil
+				}
+				schema, err := compiler.CompileSchema([]compiler.SchemaMember{member})
+				if !errors.Is(err, compiler.ErrSchemaCompilation) || schema != (compiler.SchemaArtifact{}) || !strings.Contains(err.Error(), "repeats key column") {
+					t.Fatalf("repeated key columns emitted schema: %#v, %v", schema, err)
+				}
+				migrations, err := compiler.CompileMigrations([]compiler.SchemaMember{member}, "compiler/keys", compiler.MigrationHistory{})
+				if err == nil || len(migrations) != 0 || !strings.Contains(err.Error(), "repeats key column") {
+					t.Fatalf("repeated key columns emitted migrations: %#v, %v", migrations, err)
+				}
+			})
+		}
 	}
 }

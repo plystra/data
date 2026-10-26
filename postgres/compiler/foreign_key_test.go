@@ -50,16 +50,21 @@ func TestCompileForeignKeyRequiresExactTargetKey(t *testing.T) {
 		{"different key", declaration.ConstraintPrimaryKey, []string{"b", "c"}, []string{"a", "b"}, false, false, false},
 		{"repeated reference", declaration.ConstraintUnique, []string{"a", "b"}, []string{"a", "a"}, false, false, false},
 		{"repeated key", declaration.ConstraintUnique, []string{"a", "a"}, []string{"a", "b"}, false, false, false},
+		{"repeated index key", "", []string{"a", "a"}, []string{"a", "b"}, true, true, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			members := foreignKeyMembers(test.kind, test.key, test.refs, test.index, test.unique)
 			before := append([]string(nil), test.refs...)
 			artifact, err := compiler.CompileSchema(members)
+			rejectedContext := "parent-ref"
+			if test.name == "repeated key" {
+				rejectedContext = `constraint "parent-key" repeats key column "a"`
+			}
 			if test.accepted {
 				if err != nil || artifact.SQL == "" || artifact.Digest != compiler.DigestSQL(artifact.SQL) {
 					t.Fatalf("valid target key rejected: %#v, %v", artifact, err)
 				}
-			} else if !errors.Is(err, compiler.ErrSchemaCompilation) || artifact != (compiler.SchemaArtifact{}) || !strings.Contains(err.Error(), "parent-ref") {
+			} else if !errors.Is(err, compiler.ErrSchemaCompilation) || artifact != (compiler.SchemaArtifact{}) || !strings.Contains(err.Error(), rejectedContext) {
 				t.Fatalf("invalid target key emitted an artifact: %#v, %v", artifact, err)
 			}
 			if !reflect.DeepEqual(test.refs, before) {
