@@ -324,6 +324,7 @@ const (
 	PredicateIsNotNull    PredicateKind = "is-not-null"
 	PredicateAnd          PredicateKind = "and"
 	PredicateOr           PredicateKind = "or"
+	PredicateNot          PredicateKind = "not"
 )
 
 type Predicate struct {
@@ -852,7 +853,7 @@ func validateCheck(table Table, predicate Predicate) error {
 		if item.Kind == "" {
 			return fmt.Errorf("%w: empty CHECK expression", ErrInvalidSchema)
 		}
-		if item.Kind == PredicateStartsWith || item.Kind == PredicateContains || item.Kind == PredicateEndsWith {
+		if item.Kind == PredicateStartsWith || item.Kind == PredicateContains || item.Kind == PredicateEndsWith || item.Kind == PredicateNot {
 			return fmt.Errorf("%w: %s requires a query predicate", ErrUnsupported, item.Kind)
 		}
 		if item.Kind == PredicateAnd || item.Kind == PredicateOr {
@@ -1398,6 +1399,11 @@ func validatePredicate(predicate Predicate, imports map[string]struct{}, paramet
 		return ErrLimit
 	}
 	switch predicate.Kind {
+	case PredicateNot:
+		if predicate.Left != (ColumnRef{}) || predicate.Right != (ColumnRef{}) || predicate.Value != (Value{}) || len(predicate.Items) != 1 || predicate.Items[0].Kind == "" {
+			return fmt.Errorf("%w: not requires exactly one nonempty predicate and no direct operands", ErrInvalidSchema)
+		}
+		return validatePredicate(predicate.Items[0], imports, parameters, introduced, base, depth+1)
 	case PredicateStartsWith, PredicateContains, PredicateEndsWith:
 		if predicate.Items != nil || predicate.Right != (ColumnRef{}) || predicate.Value.Kind != TypeString {
 			return fmt.Errorf("%w: %s requires one text value and no other operands", ErrInvalidSchema, predicate.Kind)

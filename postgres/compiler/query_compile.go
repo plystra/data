@@ -740,6 +740,12 @@ func columnSQL(alias, column string) string {
 
 func predicateSQL(predicate declaration.Predicate, base declaration.Ref, aliases map[declaration.Ref]joinedTable, parameters map[string]queryParameter) (string, error) {
 	switch predicate.Kind {
+	case declaration.PredicateNot:
+		part, err := predicateSQL(predicate.Items[0], base, aliases, parameters)
+		if err != nil {
+			return "", err
+		}
+		return "(NOT (" + part + "))", nil
 	case declaration.PredicateStartsWith, declaration.PredicateContains, declaration.PredicateEndsWith:
 		left, column, err := resolvePredicateColumn(predicate.Left, base, aliases)
 		if err != nil {

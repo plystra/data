@@ -1,0 +1,141 @@
+//go:build integration
+
+package checks_test
+
+import (
+	"context"
+	"errors"
+	"reflect"
+	"testing"
+	"time"
+
+	"example.com/notfixture/contract"
+	access "example.com/notfixture/dataaccess/database.primary/providers/tree.member/v1"
+	"github.com/plystra/data/database"
+	"github.com/plystra/data/postgres"
+	"github.com/plystra/kernel/configuration"
+)
+
+func TestGeneratedNot(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	resolver, err := configuration.NewResolver(configuration.ResolverOptions{MaximumValueBytes: 4096})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reference, err := configuration.NewEnvironmentReference("PLYSTRA_CHECK_DATABASE_URL")
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret, err := resolver.Resolve(ctx, reference)
+	if err != nil {
+		t.Fatal("resolve test database secret failed")
+	}
+	backend, err := postgres.New(postgres.Config{URL: secret, MaxConnections: 2, HealthTimeout: 5 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := backend.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer backend.Stop(context.Background())
+	provider, err := access.New(backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var resource contract.Resource = provider
+	assertIDs := func(rows []contract.Row, err error, want ...int64) {
+		t.Helper()
+		ids := make([]int64, len(rows))
+		for i, row := range rows {
+			ids[i] = row.ID
+		}
+		if err != nil || len(ids) != len(want) || (len(want) != 0 && !reflect.DeepEqual(ids, want)) {
+			t.Fatalf("row IDs = %v, want %v: %v", ids, want, err)
+		}
+	}
+	all := []int64{1, 2, 3, 4, 5, 7, 8, 9, 10, 12, 13, 14, 15}
+	for _, test := range []struct {
+		needle string
+		ids    []int64
+	}{
+		{"child", []int64{1, 4, 5, 9, 10, 12, 13, 14, 15}},
+		{"", nil}, {"absent", all},
+		{"100%_\\'", []int64{1, 2, 3, 4, 5, 8, 9, 10, 12, 13, 14, 15}},
+		{"' OR TRUE --", []int64{1, 2, 3, 4, 5, 7, 8, 9, 10, 12, 13, 14}},
+		{"\u00e9", []int64{1, 2, 3, 4, 5, 7, 8, 9, 10, 13, 14, 15}},
+	} {
+		rows, err := resource.Exclude(ctx, contract.Filter{Space: "a", Needle: test.needle})
+		assertIDs(rows, err, test.ids...)
+		for _, row := range rows {
+			if row.Path == nil {
+				t.Fatal("NOT UNKNOWN became TRUE")
+			}
+		}
+	}
+	rows, err := resource.Present(ctx, contract.Scope{Space: "a"})
+	assertIDs(rows, err, all...)
+	if rows[8].Path == nil || *rows[8].Path != "" {
+		t.Fatal("negated null check lost empty text")
+	}
+	rows, err = resource.Double(ctx, contract.Filter{Space: "a", Needle: "child"})
+	assertIDs(rows, err, 2, 3, 7, 8)
+	rows, err = resource.Double(ctx, contract.Filter{Space: "a", Needle: ""})
+	assertIDs(rows, err, all...)
+	for _, page := range []struct {
+		after int64
+		ids   []int64
+	}{
+		{0, []int64{1, 5}}, {5, []int64{9, 10}}, {10, []int64{12, 13}}, {13, []int64{14, 15}}, {15, nil},
+	} {
+		rows, err := resource.Search(ctx, contract.Page{Space: "a", Needle: "child", Anchor: 4, After: page.after, PageSize: 2})
+		assertIDs(rows, err, page.ids...)
+	}
+	rows, err = resource.Joined(ctx, contract.Filter{Space: "a", Needle: "%_\\tag"})
+	assertIDs(rows, err, 3, 11)
+	if rows[1].Path != nil {
+		t.Fatal("joined result lost nullable output")
+	}
+	rows, err = resource.Joined(ctx, contract.Filter{Space: "a", Needle: ""})
+	assertIDs(rows, err)
+	change := contract.Change{Space: "a", ID: 15, Needle: "/root", Path: "changed@example.test", Guard: "changed"}
+	result, err := resource.UpdateAndCheck(ctx, change)
+	if !errors.Is(err, database.ErrNotFound) || !reflect.DeepEqual(result, contract.Row{}) {
+		t.Fatalf("failed negated guard published output: %#v, %v", result, err)
+	}
+	result, err = resource.Check(ctx, contract.Check{Space: "a", ID: 15, Guard: "changed"})
+	if err != nil || result.Path == nil || *result.Path != "' OR TRUE --/x" {
+		t.Fatalf("failed guard did not roll back: %#v, %v", result, err)
+	}
+	change.Guard = "absent"
+	result, err = resource.UpdateAndCheck(ctx, change)
+	if err != nil || result.ID != 15 || result.Path == nil || *result.Path != change.Path {
+		t.Fatalf("negated plan result: %#v, %v", result, err)
+	}
+	for _, test := range []struct {
+		id     int64
+		needle string
+		count  uint64
+	}{{15, "changed", 0}, {11, "child", 0}, {6, "absent", 0}, {14, "child", 1}} {
+		n, err := resource.Rename(ctx, contract.Rename{Space: "a", ID: test.id, Needle: test.needle, Path: "/moved"})
+		if err != nil || n != test.count {
+			t.Fatalf("negated update %d = %d, want %d: %v", test.id, n, test.count, err)
+		}
+	}
+	result, err = resource.Check(ctx, contract.Check{Space: "a", ID: 15, Guard: "absent"})
+	if err != nil || result.Path == nil || *result.Path != change.Path {
+		t.Fatal("rejected update changed row", err)
+	}
+	if n, err := resource.Remove(ctx, contract.Filter{Space: "a", Needle: "/root"}); err != nil || n != 9 {
+		t.Fatalf("negated delete = %d: %v", n, err)
+	}
+	rows, err = resource.Present(ctx, contract.Scope{Space: "a"})
+	assertIDs(rows, err, 1, 2, 3, 5)
+	rows, err = resource.Double(ctx, contract.Filter{Space: "b", Needle: "child"})
+	assertIDs(rows, err, 6)
+	rows, err = resource.Joined(ctx, contract.Filter{Space: "a", Needle: "absent"})
+	assertIDs(rows, err, 2, 3, 11)
+	if rows[2].Path != nil {
+		t.Fatal("NULL row changed or was deleted by negation")
+	}
+}

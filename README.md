@@ -286,6 +286,15 @@ with an empty needle, and does not pass WHERE. Imported and joined columns,
 AND/OR, SELECT pagination, UPDATE/DELETE and atomic plans use the same form;
 CHECK and HAVING reject it. Protocol parsing, attribute mapping, case
 preparation, scope and authority remain application-owned.
+`declaration.PredicateNot` (`not`) negates exactly one nonempty query predicate
+in `Items`; `Left`, `Right` and `Value` must be entirely empty. It composes with
+comparisons, null checks, all text matches, AND/OR and nested NOT, preserving
+the child's typed parameters and introduced-column validation. PostgreSQL emits
+`(NOT (<child SQL>))` without simplifying or coercing NULL: TRUE becomes FALSE,
+FALSE becomes TRUE, and UNKNOWN remains UNKNOWN. WHERE retains only TRUE.
+It supports joins, pagination, UPDATE/DELETE and atomic plans. CHECK and HAVING
+reject NOT, including when nested. Protocol missing-value and case rules remain
+domain-owned; this primitive alone does not establish protocol conformance.
 `declaration.PredicateEndsWith` (`ends-with`) uses the same closed text operand
 shape to match a complete suffix, including a whole-value match. PostgreSQL
 emits `(pg_catalog.right(column, pg_catalog.length(suffix)) = suffix)`, reusing
@@ -1020,6 +1029,21 @@ Unicode without normalization, empty versus NULL text, imported tables, LEFT
 JOIN filters, cursor pages, scoped UPDATE/DELETE counts and atomic-plan rollback
 without partial output. Protocol conformance and domain authority require
 application-owned behavior.
+
+Logical-negation acceptance stages authored source, validates framed
+analysis/emission and builds its generated public Resource:
+
+```powershell
+go test ./declaration -run '^(TestNotNormalizationCopiesAndBindsIntent|TestNotUsesExistingNestingAndNodeBounds)$' -count=1
+go test ./postgres/compiler ./cmd/plystra-data-compiler -run '^(TestCompileQueriesNot|TestNotRejectsInvalidIntent|TestNotTextLiteralsAndContextBoundaries|TestGeneratedNotBuildsFromSource|TestGeneratedNotRejectsInvalidSource|TestCompilerCommandValidatesNot)$' -count=1
+```
+
+`TestGeneratedNotPostgres` uses the same integration environment and runs its
+named consumer normally and with race instrumentation. It verifies negated
+text and null filters, double negation, nested OR before cursor pagination,
+literal special characters and Unicode values, imported LEFT JOIN NULLs,
+scoped mutation counts and rollback without partial output after a failed
+negated guard. Domain protocol behavior remains separate acceptance work.
 
 Text-suffix acceptance reuses real authored text-query sources, stages the
 suffix variant, validates framed analysis/emission and builds the provider:
