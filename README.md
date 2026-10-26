@@ -171,6 +171,13 @@ Tables, explicit indexes and primary-key/unique-constraint backing indexes
 share a schema-wide relation namespace, so their names cannot collide.
 CHECK and foreign-key constraint names remain local to each table; indexes
 with the same name in different schemas are valid.
+PostgreSQL reserves `tableoid`, `xmin`, `cmin`, `xmax`, `cmax` and `ctid` for
+implicit system columns. Lowering rejects these names in current column
+definitions and fresh CREATE TABLE/ADD COLUMN migrations before returning any
+artifacts. The restriction applies to column definitions: table, index,
+constraint and query output names remain valid, as do ordinary columns such
+as `oid` and `xmin-value`. Unused frozen snapshot names and retained migration
+artifacts are unchanged.
 Each foreign key must reference exactly the columns of a primary key, unique
 constraint, or unique index. Column order may differ from the target key;
 subsets, supersets, repeated target columns, and ordinary indexes do not qualify.

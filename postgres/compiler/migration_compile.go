@@ -273,7 +273,7 @@ func compileMigrationSQL(member SchemaMember, item declaration.Migration, byID m
 }
 
 func columnDefinition(column declaration.Column) (string, error) {
-	if err := validateIdentifier(column.ID); err != nil {
+	if err := validateColumnIdentifier(column.ID); err != nil {
 		return "", err
 	}
 	columnType, err := postgresType(column.Type)

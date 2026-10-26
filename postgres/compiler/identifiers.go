@@ -13,10 +13,24 @@ func validateIdentifier(name string) error {
 	return nil
 }
 
+func validateColumnIdentifier(name string) error {
+	if err := validateIdentifier(name); err != nil {
+		return err
+	}
+	// PostgreSQL reserves these names for implicit system columns, even quoted.
+	switch name {
+	case "tableoid", "xmin", "cmin", "xmax", "cmax", "ctid":
+		return fmt.Errorf("column %q conflicts with a PostgreSQL system column", name)
+	}
+	return nil
+}
+
 func validateTableIdentifiers(table declaration.Table) error {
 	names := []string{table.ID}
 	for _, column := range table.Columns {
-		names = append(names, column.ID)
+		if err := validateColumnIdentifier(column.ID); err != nil {
+			return fmt.Errorf("%w: table %s: %v", ErrSchemaCompilation, table.ID, err)
+		}
 	}
 	for _, constraint := range table.Constraints {
 		names = append(names, constraint.ID)
