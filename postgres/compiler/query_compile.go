@@ -313,6 +313,10 @@ func joinSQL(owner SchemaMember, baseTable declaration.Table, query declaration.
 func compileInsert(owner, tableMember SchemaMember, table declaration.Table, query declaration.Query, parameters map[string]queryParameter) (string, error) {
 	var sql strings.Builder
 	sql.WriteString(queryHeader(owner, query, "INSERT INTO "+quoteIdentifier(tableMember.Model.Namespace)+"."+quoteIdentifier(table.ID)))
+	if table.ID == "excluded" && query.Conflict.Action == declaration.ConflictDoUpdate {
+		// Hide the target name so EXCLUDED still names PostgreSQL's proposed row.
+		sql.WriteString(" AS \"target\"")
+	}
 	if len(query.Assignments) == 0 {
 		sql.WriteString(" DEFAULT VALUES")
 	} else {

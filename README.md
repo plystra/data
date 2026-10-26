@@ -203,6 +203,9 @@ nonempty explicit `Conflict.UpdateColumns` list; each named column must exist on
 the target table and have an explicit insert assignment. The compiler emits
 `ON CONFLICT ON CONSTRAINT ... DO UPDATE SET "column" = EXCLUDED."column"` only
 for those columns. Cross-Resource and index targets remain unsupported.
+A target table named `excluded` remains valid: `do-update` SQL aliases that
+target as `target`, keeping PostgreSQL's `EXCLUDED` proposed row unambiguous.
+Other target names, ordinary inserts and `do-nothing` retain their SQL form.
 Every explicit `SELECT` projection requires one typed `Results` mapping per
 output. A `SELECT` without an explicit projection retains its existing `*`
 output and has no typed result mapping. Query predicates support comparisons,

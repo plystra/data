@@ -1,0 +1,57 @@
+//go:build integration
+
+package access_test
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"example.com/upsertfixture/contract"
+	access "example.com/upsertfixture/providers/upserts.records/v1"
+	"github.com/plystra/data/postgres"
+	"github.com/plystra/kernel/configuration"
+)
+
+func TestGeneratedUpsertExcluded(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	resolver, err := configuration.NewResolver(configuration.ResolverOptions{MaximumValueBytes: 4096})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reference, err := configuration.NewEnvironmentReference("PLYSTRA_CHECK_DATABASE_URL")
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret, err := resolver.Resolve(ctx, reference)
+	if err != nil {
+		t.Fatal("resolve test database secret failed")
+	}
+	backend, err := postgres.New(postgres.Config{URL: secret, MaxConnections: 2, HealthTimeout: 5 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := backend.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer backend.Stop(context.Background())
+	provider, err := access.New(backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var resource contract.Resource = provider
+	id := int64(1)
+	for _, label := range []string{"first", "updated"} {
+		count, err := resource.UpsertCount(ctx, contract.Request{ID: id, Label: label})
+		if err != nil || count != 1 {
+			t.Fatalf("count upsert %s: %d, %v", label, count, err)
+		}
+	}
+	for _, label := range []string{"returned", "returned-update"} {
+		row, err := resource.UpsertOne(ctx, contract.Request{ID: id + 1, Label: label})
+		if err != nil || row != (contract.Row{ID: id + 1, Label: label}) {
+			t.Fatalf("RETURNING upsert %s: %#v, %v", label, row, err)
+		}
+	}
+}
