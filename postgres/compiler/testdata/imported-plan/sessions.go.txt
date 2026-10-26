@@ -1,0 +1,10 @@
+package sessions
+
+import "context"
+
+//plystra:resource sessions.access/v1
+type Resource interface {
+	Create(context.Context, Request) (Row, error)
+}
+type Request struct { ID string; AccountID int64 }
+type Row struct { ID string; Note *[]byte }

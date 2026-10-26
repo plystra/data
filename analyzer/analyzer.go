@@ -209,13 +209,14 @@ type parsedPackage struct {
 }
 
 type analysis struct {
-	limits    Limits
-	packages  map[string]*parsedPackage
-	standard  map[string][]byte
-	goarch    string
-	resources map[string]ResourceContract
-	seenRoots map[string]Root
-	result    Result
+	limits        Limits
+	packages      map[string]*parsedPackage
+	standard      map[string][]byte
+	goarch        string
+	resources     map[string]ResourceContract
+	seenRoots     map[string]Root
+	pendingAccess map[string]types.Type
+	result        Result
 }
 
 type sourceImporter struct {
@@ -237,6 +238,7 @@ func Analyze(snapshot Snapshot) (Result, error) {
 	a.typeCheckPackages()
 	a.discoverRoots()
 	a.validateReferences()
+	a.validateImportedPlanAccess()
 	a.finish()
 	return a.result, nil
 }
@@ -329,11 +331,12 @@ func newAnalysis(snapshot Snapshot) (*analysis, error) {
 	}
 
 	a := &analysis{
-		limits:    limits,
-		packages:  make(map[string]*parsedPackage, len(snapshot.Packages)),
-		standard:  make(map[string][]byte, len(snapshot.StandardExports)),
-		resources: make(map[string]ResourceContract, len(snapshot.Resources)),
-		seenRoots: make(map[string]Root),
+		limits:        limits,
+		packages:      make(map[string]*parsedPackage, len(snapshot.Packages)),
+		standard:      make(map[string][]byte, len(snapshot.StandardExports)),
+		resources:     make(map[string]ResourceContract, len(snapshot.Resources)),
+		seenRoots:     make(map[string]Root),
+		pendingAccess: make(map[string]types.Type),
 	}
 	a.goarch = snapshot.TargetGOARCH
 	if a.goarch == "" {
@@ -683,15 +686,23 @@ func (a *analysis) inspectRoot(pkg *parsedPackage, file *ast.File, spec *ast.Val
 	}
 	var queryMethods []QueryMethod
 	var planMethods []PlanMethod
+	deferredAccess := false
 	if !migrationOnly {
 		if err := validateAccessMethodNames(accessType, model); err != nil {
 			a.addDiagnosticWithMember(pkg, fileName(pkg, file), initializer, CodeAccessContractMismatch, err.Error(), "Match each exported access Resource method to exactly one query or plan Method.", memberID, name.Name)
 			return
 		}
-		queryMethods, planMethods, err = validateAccessMethodShapes(accessType, model)
-		if err != nil {
-			a.addDiagnosticWithMember(pkg, fileName(pkg, file), initializer, CodeAccessContractMismatch, err.Error(), "Use a supported typed query or plan method and map every request and result field explicitly.", memberID, name.Name)
-			return
+		for _, plan := range model.Plans {
+			for _, statement := range plan.Statements {
+				deferredAccess = deferredAccess || statement.Query.Member != ""
+			}
+		}
+		if !deferredAccess {
+			queryMethods, planMethods, err = validateAccessMethodShapes(accessType, model, nil)
+			if err != nil {
+				a.addDiagnosticWithMember(pkg, fileName(pkg, file), initializer, CodeAccessContractMismatch, err.Error(), "Use a supported typed query or plan method and map every request and result field explicitly.", memberID, name.Name)
+				return
+			}
 		}
 	}
 	if checker.imports > a.limits.MaxImports {
@@ -723,6 +734,9 @@ func (a *analysis) inspectRoot(pkg *parsedPackage, file *ast.File, spec *ast.Val
 	}
 	a.seenRoots[memberID] = root
 	a.result.Roots = append(a.result.Roots, root)
+	if deferredAccess {
+		a.pendingAccess[memberID] = accessType
+	}
 }
 
 func directMemberType(info *types.Info, literal *ast.CompositeLit) (types.Type, types.Type, bool) {

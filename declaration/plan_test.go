@@ -114,10 +114,9 @@ func TestNormalizePlanRejectsInvalidBindings(t *testing.T) {
 		{"invalid input type", func(m *declaration.Member[access]) { m.Plans[0].Parameters[0].Type = "invalid" }, declaration.ErrInvalidSchema},
 		{"missing input field", func(m *declaration.Member[access]) { m.Plans[0].Parameters[0].GoField = "" }, declaration.ErrInvalidID},
 		{"private input field", func(m *declaration.Member[access]) { m.Plans[0].Parameters[0].GoField = "digest" }, declaration.ErrInvalidID},
-		{"imported query", func(m *declaration.Member[access]) {
-			m.Imports = []string{"other.data/v1"}
+		{"unimported query", func(m *declaration.Member[access]) {
 			m.Plans[0].Statements[0].Query.Member = "other.data/v1"
-		}, declaration.ErrUnsupported},
+		}, declaration.ErrReference},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

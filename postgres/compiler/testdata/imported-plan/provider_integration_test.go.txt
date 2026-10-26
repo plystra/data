@@ -1,0 +1,56 @@
+//go:build integration
+
+package checks_test
+
+import (
+	"context"
+	"errors"
+	"reflect"
+	"testing"
+	"time"
+
+	"example.com/importedplan/contract"
+	access "example.com/importedplan/dataaccess/database.primary/providers/accounts.member/v1"
+	"github.com/plystra/data/database"
+	"github.com/plystra/data/postgres"
+	"github.com/plystra/kernel/configuration"
+)
+
+func TestGeneratedImportedPlan(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	resolver, err := configuration.NewResolver(configuration.ResolverOptions{MaximumValueBytes: 4096})
+	if err != nil { t.Fatal(err) }
+	reference, err := configuration.NewEnvironmentReference("PLYSTRA_CHECK_DATABASE_URL")
+	if err != nil { t.Fatal(err) }
+	secret, err := resolver.Resolve(ctx, reference)
+	if err != nil { t.Fatal("resolve test database secret failed") }
+	backend, err := postgres.New(postgres.Config{URL: secret, MaxConnections: 2, HealthTimeout: 5*time.Second})
+	if err != nil { t.Fatal(err) }
+	if err := backend.Start(ctx); err != nil { t.Fatal(err) }
+	defer backend.Stop(context.Background())
+	provider, err := access.New(backend)
+	if err != nil { t.Fatal(err) }
+	var resource contract.Resource = provider
+
+	result, err := resource.Register(ctx, contract.Request{AccountID: 1, SessionID: "session-one"})
+	if err != nil || result.AccountID != 1 || result.SessionID != "session-one" || result.AccountNote == nil || *result.AccountNote != "" || result.SessionNote != nil {
+		t.Fatalf("typed local/imported outputs or NULL changed: %#v, %v", result, err)
+	}
+	row, err := resource.Get(ctx, contract.Key{AccountID: 1})
+	if err != nil || row == nil || row.AccountID != 1 || row.SessionID == nil || *row.SessionID != "session-one" {
+		t.Fatalf("imported result did not reach committed later local update: %#v, %v", row, err)
+	}
+	failed, err := resource.Register(ctx, contract.Request{AccountID: 2, SessionID: "session-one"})
+	if !errors.Is(err, database.ErrConflict) || !reflect.DeepEqual(failed, contract.Result{}) {
+		t.Fatalf("duplicate imported insert returned partial plan output: %#v, %v", failed, err)
+	}
+	if row, err := resource.Get(ctx, contract.Key{AccountID: 2}); err != nil || row != nil {
+		t.Fatalf("earlier local insert survived imported statement failure: %#v, %v", row, err)
+	}
+	// A successful retry with a new session also proves the rolled-back account ID is reusable.
+	result, err = resource.Register(ctx, contract.Request{AccountID: 2, SessionID: "session-two"})
+	if err != nil || result.AccountID != 2 || result.SessionID != "session-two" {
+		t.Fatalf("plan could not execute after rollback: %#v, %v", result, err)
+	}
+}

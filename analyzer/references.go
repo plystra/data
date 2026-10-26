@@ -1,6 +1,7 @@
 package analyzer
 
 import (
+	"errors"
 	"sort"
 
 	"github.com/plystra/data/declaration"
@@ -8,7 +9,7 @@ import (
 
 type memberSymbols struct {
 	tables     map[string]declaration.Table
-	queries    map[string]struct{}
+	queries    map[string]declaration.Query
 	plans      map[string]struct{}
 	migrations map[string]struct{}
 }
@@ -35,7 +36,7 @@ func (a *analysis) validateReferences() {
 	for _, root := range roots {
 		member := memberSymbols{
 			tables:     make(map[string]declaration.Table, len(root.Model.Tables)),
-			queries:    make(map[string]struct{}, len(root.Model.Queries)),
+			queries:    make(map[string]declaration.Query, len(root.Model.Queries)),
 			plans:      make(map[string]struct{}, len(root.Model.Plans)),
 			migrations: make(map[string]struct{}, len(root.Model.Migrations)),
 		}
@@ -43,7 +44,7 @@ func (a *analysis) validateReferences() {
 			member.tables[table.ID] = table
 		}
 		for _, query := range root.Model.Queries {
-			member.queries[query.ID] = struct{}{}
+			member.queries[query.ID] = query
 		}
 		for _, plan := range root.Model.Plans {
 			member.plans[plan.ID] = struct{}{}
@@ -226,8 +227,27 @@ func (a *analysis) validateMemberReferences(root Root, symbols map[string]member
 		}
 	}
 	for _, plan := range root.Model.Plans {
+		queries := make(map[declaration.Ref]declaration.Query, len(plan.Statements))
+		resolved := true
 		for _, statement := range plan.Statements {
-			a.resolveKind(root, statement.Query, "query", symbols)
+			if !a.resolveKind(root, statement.Query, "query", symbols) {
+				resolved = false
+				continue
+			}
+			memberID := root.MemberID
+			if statement.Query.Member != "" {
+				memberID = statement.Query.Member
+			}
+			queries[statement.Query] = symbols[memberID].queries[statement.Query.Symbol]
+		}
+		if resolved {
+			if err := plan.ValidateQueries(queries); err != nil {
+				code := CodeInvalidRootShape
+				if errors.Is(err, declaration.ErrReference) {
+					code = CodeUnresolvedReference
+				}
+				a.referenceDiagnostic(root, code, "Data atomic plan has invalid query bindings or assertions", "Match each statement's complete bindings, typed results and assertions to its resolved query.", plan.ID)
+			}
 		}
 	}
 	for _, migration := range root.Model.Migrations {

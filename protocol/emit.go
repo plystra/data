@@ -102,6 +102,7 @@ type PlanMetadata struct {
 type PlanStatementMetadata struct {
 	ID            string                `json:"id"`
 	Query         string                `json:"query"`
+	QueryMember   string                `json:"query_member,omitempty"`
 	SQL           string                `json:"sql"`
 	SQLDigest     string                `json:"sql_digest"`
 	Args          []database.Argument   `json:"args"`
@@ -951,7 +952,7 @@ func metadataForPlan(plan declaration.Plan, artifact postgres.PlanArtifact) (Pla
 			resultColumns[columnIndex] = PlanResultColumn{Kind: column.Kind, Nullable: column.Nullable}
 		}
 		metadata.Statements[index] = PlanStatementMetadata{
-			ID: declared.ID, Query: declared.Query.Symbol, SQL: statement.SQL,
+			ID: declared.ID, Query: declared.Query.Symbol, QueryMember: declared.Query.Member, SQL: statement.SQL,
 			SQLDigest: postgres.DigestSQL(statement.SQL), Cardinality: statement.Cardinality,
 			Args: append([]database.Argument(nil), statement.Args...), ReturnsRows: statement.ReturnsRows,
 			Affected:      statement.Affected,

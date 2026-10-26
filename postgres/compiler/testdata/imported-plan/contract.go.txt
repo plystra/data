@@ -1,0 +1,24 @@
+package contract
+
+import "context"
+
+//plystra:resource accounts.access/v1
+type Resource interface {
+	Register(context.Context, Request) (Result, error)
+	Get(context.Context, Key) (*Row, error)
+}
+
+type Request struct {
+	AccountID int64
+	SessionID string
+}
+
+type Result struct {
+	AccountID int64
+	SessionID string
+	AccountNote *string
+	SessionNote *[]byte
+}
+
+type Key struct { AccountID int64 }
+type Row struct { AccountID int64; SessionID *string }

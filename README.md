@@ -114,8 +114,9 @@ out-of-range numeric results fail decoding and roll back the transaction
 without publishing partial results.
 Every parameter of a directly callable query must be used by an assignment,
 predicate, or grouped `HAVING` expression; unused request fields fail analysis.
-Callable atomic plans accept 1-64 ordered local SELECT, INSERT, UPDATE, or
-DELETE query references. `Plan.Parameters []Parameter` declares typed inputs;
+Callable atomic plans accept 1-64 ordered local or explicitly imported SELECT,
+INSERT, UPDATE, or DELETE query references on the same named database Resource.
+`Plan.Parameters []Parameter` declares typed inputs;
 each callable plan parameter maps to a unique exported request `GoField`.
 Every query parameter must be used by its query and bound exactly once through
 `PlanStatement.Bindings []PlanBinding`. A binding names its target `Parameter`
@@ -131,8 +132,12 @@ be valid UTF-8 without NUL, matching the closed CHECK literal subset.
 All plan parameters must be used, and source and target scalar types must
 match exactly. A result binding must name a non-null result from a strictly
 earlier `exactly_one` statement. Missing, duplicate, mixed, forward, self,
-nullable, and type-mismatched bindings fail normalization. Query-embedded
-`Value` literals remain supported; imported plan query references are unsupported.
+nullable, and type-mismatched bindings fail validation. Normalization validates
+local query descriptors and the closed structure of imported references;
+analysis resolves imported query descriptors before validating complete bindings,
+assertions, outputs and Go method shapes. Programmatic callers can complete this
+check with `Plan.ValidateQueries` using exact `declaration.Ref` keys and normalized
+queries. Query-embedded `Value` literals remain supported.
 Normalization sorts plan parameters and bindings while preserving statement
 and output order; the logical digest binds the complete parameter/binding model.
 
@@ -343,7 +348,7 @@ with that artifact's original compiler, and approval still binds the currently
 selected compiler. Callers must read the target's current history and supply
 the retained artifacts; filesystem history storage and command orchestration
 remain incomplete. The backend re-reads current history under its apply lock.
-`postgres/compiler.CompilePlans` lowers ordered local SELECT and mutation
+`postgres/compiler.CompilePlans` lowers ordered local or imported SELECT and mutation
 queries into `PlanArtifact` values. Each artifact includes the normalized plan
 `Definition` and an unbound runtime `Plan`. Query parameters follow normalized
 PostgreSQL placeholder order; bindings become typed literal arguments, named
@@ -351,7 +356,10 @@ input references or typed references to an earlier result's projected column, in
 aliases. Mutations preserve their affected-row intervals independently of row
 cardinality. SELECT and RETURNING results retain width, scalar kind and
 nullability for validation inside the transaction. The eight access scalars are
-supported; imported query references and other scalar codecs are rejected.
+supported; other scalar codecs are rejected. Imported queries require an active,
+explicitly imported member assigned to the same database Resource. Query symbols
+remain scoped to their owning members, and earlier results remain scoped to
+their statements even when queries reuse the same result IDs with different types.
 The artifact digest binds the complete normalized declaration and runtime
 template, including request fields, output mappings, bindings and assertions.
 Compilation validates templates with temporary typed probes but returns no
@@ -549,8 +557,8 @@ PostgreSQL tests exercise generated mutations, zero/multiple affected counts,
 RETURNING cardinality rollback, and plan commit and later-conflict rollback.
 An ordinary downstream integration member may explicitly import multiple visible
 members and declare its own queries against their tables, including typed joins.
-A callable atomic plan references those local queries; it does not call imported
-queries or plans. Every imported member requires explicit activation on the same
+A callable atomic plan may reference local or explicitly imported queries;
+it cannot call another plan. Every imported member requires explicit activation on the same
 named database Resource. Tables retain their upstream owners. Named public
 compiler/provider regressions cover two independent upstream members, a joined
 read, and a two-table plan whose final-statement conflict rolls back the earlier
@@ -826,3 +834,21 @@ unmatched joins, matched all-null values and present zero values have separate
 assertions. Schema migrations and seed inserts use public compiler APIs; only
 test database creation/removal uses handwritten SQL. This bounded fixture does
 not establish the complete generated-contract or backend compatibility gate.
+
+The imported-plan fixture stages authored Go sources, validates framed analysis
+and emission, and builds both generated providers:
+
+```powershell
+go test ./postgres/compiler -run '^(TestGeneratedImportedPlanBuildsFromSource|TestGeneratedImportedPlanRejectsInvalidSource)$' -count=1
+```
+
+`TestGeneratedImportedPlanPostgres` uses the same integration configuration and
+runs named normal/race consumers. It creates an account locally, invokes a query
+owned by an imported sessions member, and binds its result into a later local
+update. Identical query/result IDs retain distinct scalar and nullable types.
+A conflicting imported insert returns no partial output and rolls back the
+earlier local insert. Source and compiler controls reject incomplete bindings,
+invalid outputs, wrong Go fields, missing active targets and cross-Resource use;
+emit validation rejects consistently rehashed query-owner metadata changes.
+Plan metadata includes `query_member` for imported queries and omits it for local
+queries. Complete generated-contract and backend compatibility remain unfinished.

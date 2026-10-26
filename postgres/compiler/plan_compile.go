@@ -28,11 +28,12 @@ type PlanArtifact struct {
 	Digest     string
 }
 
-// CompilePlans lowers ordered local queries into one atomic plan template.
+// CompilePlans lowers ordered local or imported queries on one Resource into
+// one atomic plan template.
 // Request inputs remain unbound. Row-producing statements carry complete typed
 // results, and mutations retain their independent affected-row assertions.
 func CompilePlans(members []SchemaMember) ([]PlanArtifact, error) {
-	normalized, _, err := normalizeQueryMembers(members)
+	normalized, byMember, err := normalizeQueryMembers(members)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrPlanCompilation, err)
 	}
@@ -47,9 +48,9 @@ func CompilePlans(members []SchemaMember) ([]PlanArtifact, error) {
 	artifacts := make([]PlanArtifact, 0)
 	for _, member := range normalized {
 		for _, plan := range member.Model.Plans {
-			compiled, err := compilePlan(member, plan, byQuery)
+			compiled, err := compilePlan(member, plan, byQuery, byMember)
 			if err != nil {
-				return nil, fmt.Errorf("%w: plan %s: %v", ErrPlanCompilation, plan.ID, err)
+				return nil, fmt.Errorf("%w: plan %s: %w", ErrPlanCompilation, plan.ID, err)
 			}
 			artifacts = append(artifacts, compiled)
 		}
@@ -58,29 +59,54 @@ func CompilePlans(members []SchemaMember) ([]PlanArtifact, error) {
 	return artifacts, nil
 }
 
-func compilePlan(member SchemaMember, plan declaration.Plan, byQuery map[string]QueryArtifact) (PlanArtifact, error) {
+func resolvePlanQueries(member SchemaMember, plan declaration.Plan, byMember map[string]SchemaMember) (map[declaration.Ref]declaration.Query, error) {
+	queries := make(map[declaration.Ref]declaration.Query, len(plan.Statements))
+	for _, statement := range plan.Statements {
+		target := member
+		if statement.Query.Member != "" {
+			var exists bool
+			target, exists = byMember[statement.Query.Member]
+			if !exists {
+				return nil, fmt.Errorf("statement %s query member %s is not active", statement.ID, statement.Query.Member)
+			}
+			if target.Resource != member.Resource {
+				return nil, fmt.Errorf("%w: plan %s statement %s", ErrCrossResourceReference, plan.ID, statement.ID)
+			}
+		}
+		query, exists := findQuery(target.Model.Queries, statement.Query.Symbol)
+		if !exists {
+			return nil, fmt.Errorf("statement %s references missing query %s", statement.ID, statement.Query.Symbol)
+		}
+		queries[statement.Query] = query
+	}
+	if err := plan.ValidateQueries(queries); err != nil {
+		return nil, err
+	}
+	return queries, nil
+}
+
+func compilePlan(member SchemaMember, plan declaration.Plan, byQuery map[string]QueryArtifact, byMember map[string]SchemaMember) (PlanArtifact, error) {
 	if len(plan.Parameters) > database.MaximumInputs {
 		return PlanArtifact{}, fmt.Errorf("too many plan inputs")
+	}
+	resolved, err := resolvePlanQueries(member, plan, byMember)
+	if err != nil {
+		return PlanArtifact{}, err
 	}
 	statements := make([]database.Statement, len(plan.Statements))
 	previous := make(map[string]declaration.Query, len(plan.Statements))
 	for index, statement := range plan.Statements {
-		if statement.Query.Member != "" {
-			return PlanArtifact{}, fmt.Errorf("statement %s references an imported query", statement.ID)
-		}
-		if statement.Query.Symbol == "" {
-			return PlanArtifact{}, fmt.Errorf("statement %s has no query", statement.ID)
-		}
-		query, found := findQuery(member.Model.Queries, statement.Query.Symbol)
-		if !found {
-			return PlanArtifact{}, fmt.Errorf("statement %s references query %s", statement.ID, statement.Query.Symbol)
-		}
+		query := resolved[statement.Query]
 		returnsRows := query.Operation == declaration.OperationSelect || len(query.Returning) != 0
 		columns, err := resultColumns(query)
 		if err != nil {
 			return PlanArtifact{}, fmt.Errorf("statement %s: %v", statement.ID, err)
 		}
-		queryArtifact, found := byQuery[member.MemberID+"\x00"+"queries/"+member.MemberID+"/"+query.ID+".sql"]
+		queryMember := member.MemberID
+		if statement.Query.Member != "" {
+			queryMember = statement.Query.Member
+		}
+		queryArtifact, found := byQuery[queryMember+"\x00"+"queries/"+queryMember+"/"+query.ID+".sql"]
 		if !found {
 			return PlanArtifact{}, fmt.Errorf("statement %s has no compiled query", statement.ID)
 		}

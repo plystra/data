@@ -1,0 +1,68 @@
+package model
+
+import (
+	"example.com/importedplan/contract"
+	"example.com/importedplan/sessions"
+	"github.com/plystra/data/declaration"
+)
+
+//plystra:data accounts.member/v1
+var Accounts = declaration.Member[contract.Resource]{
+	Namespace: "accounts",
+	Imports: []string{"sessions.member/v1"},
+	Tables: []declaration.Table{{ID: "records", Columns: []declaration.Column{
+		{ID: "id", Type: "int64"},
+		{ID: "session", Type: "string", Nullable: true},
+		{ID: "note", Type: "string", Nullable: true, Default: declaration.Value{Kind: "string", Set: true, String: ""}},
+	}, Constraints: []declaration.Constraint{{ID: "pk", Kind: "primary-key", Columns: []string{"id"}}}}},
+	Queries: []declaration.Query{
+		{ID: "create", Operation: "insert", Table: declaration.Ref{Symbol: "records"},
+			Parameters: []declaration.Parameter{{ID: "id", Type: "int64"}},
+			Assignments: []declaration.Assignment{{Column: "id", Value: declaration.Value{Kind: "int64", Set: true, Parameter: "id"}}},
+			Returning: []declaration.Projection{{Column: "id"}, {Column: "note"}},
+			Results: []declaration.ResultField{{ID: "id", Source: "id", Type: "int64"}, {ID: "note", Source: "note", Type: "string", Nullable: true}},
+		},
+		{ID: "finish", Operation: "update", Table: declaration.Ref{Symbol: "records"},
+			Parameters: []declaration.Parameter{{ID: "id", Type: "int64"}, {ID: "session", Type: "string"}},
+			Assignments: []declaration.Assignment{{Column: "session", Value: declaration.Value{Kind: "string", Set: true, Parameter: "session"}}},
+			Predicate: declaration.Predicate{Kind: "equal", Left: declaration.ColumnRef{Column: "id"}, Value: declaration.Value{Kind: "int64", Set: true, Parameter: "id"}},
+		},
+		{ID: "get", Method: "Get", Operation: "select", Cardinality: "zero_or_one", Table: declaration.Ref{Symbol: "records"},
+			Parameters: []declaration.Parameter{{ID: "id", GoField: "AccountID", Type: "int64"}},
+			Predicate: declaration.Predicate{Kind: "equal", Left: declaration.ColumnRef{Column: "id"}, Value: declaration.Value{Kind: "int64", Set: true, Parameter: "id"}},
+			Projection: []declaration.Projection{{Column: "id"}, {Column: "session"}},
+			Results: []declaration.ResultField{{ID: "id", Source: "id", GoField: "AccountID", Type: "int64"}, {ID: "session", Source: "session", GoField: "SessionID", Type: "string", Nullable: true}},
+		},
+	},
+	Plans: []declaration.Plan{{ID: "register", Method: "Register",
+		Parameters: []declaration.Parameter{{ID: "account", GoField: "AccountID", Type: "int64"}, {ID: "session", GoField: "SessionID", Type: "string"}},
+		Statements: []declaration.PlanStatement{
+			{ID: "account", Query: declaration.Ref{Symbol: "create"}, Cardinality: "exactly_one", Affected: declaration.AffectedRows{Set: true, Min: 1, Max: 1},
+				Bindings: []declaration.PlanBinding{{Parameter: "id", FromParameter: "account"}}},
+			{ID: "session", Query: declaration.Ref{Member: "sessions.member/v1", Symbol: "create"}, Cardinality: "exactly_one", Affected: declaration.AffectedRows{Set: true, Min: 1, Max: 1},
+				Bindings: []declaration.PlanBinding{{Parameter: "id", FromParameter: "session"}, {Parameter: "account", FromStatement: "account", FromResult: "id"}}},
+			{ID: "finish", Query: declaration.Ref{Symbol: "finish"}, Cardinality: "none", Affected: declaration.AffectedRows{Set: true, Min: 1, Max: 1},
+				Bindings: []declaration.PlanBinding{{Parameter: "id", FromStatement: "account", FromResult: "id"}, {Parameter: "session", FromStatement: "session", FromResult: "id"}}},
+		},
+		Outputs: []declaration.PlanOutput{
+			{Statement: "account", Result: "id", GoField: "AccountID"}, {Statement: "session", Result: "id", GoField: "SessionID"},
+			{Statement: "account", Result: "note", GoField: "AccountNote"}, {Statement: "session", Result: "note", GoField: "SessionNote"},
+		},
+	}},
+}
+
+//plystra:data sessions.member/v1
+var Sessions = declaration.Member[sessions.Resource]{
+	Namespace: "sessions",
+	Tables: []declaration.Table{{ID: "records", Columns: []declaration.Column{
+		{ID: "id", Type: "string"}, {ID: "account", Type: "int64"}, {ID: "note", Type: "bytes", Nullable: true},
+	}, Constraints: []declaration.Constraint{{ID: "pk", Kind: "primary-key", Columns: []string{"id"}}}}},
+	Queries: []declaration.Query{{ID: "create", Method: "Create", Cardinality: "exactly_one", Operation: "insert", Table: declaration.Ref{Symbol: "records"},
+		Parameters: []declaration.Parameter{{ID: "id", GoField: "ID", Type: "string"}, {ID: "account", GoField: "AccountID", Type: "int64"}},
+		Assignments: []declaration.Assignment{{Column: "id", Value: declaration.Value{Kind: "string", Set: true, Parameter: "id"}}, {Column: "account", Value: declaration.Value{Kind: "int64", Set: true, Parameter: "account"}}},
+		Returning: []declaration.Projection{{Column: "id"}, {Column: "note"}},
+		Results: []declaration.ResultField{{ID: "id", Source: "id", GoField: "ID", Type: "string"}, {ID: "note", Source: "note", GoField: "Note", Type: "bytes", Nullable: true}},
+	}},
+}
+
+func init() { panic("declaration initialization must not execute") }

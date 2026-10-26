@@ -3,6 +3,28 @@ package declaration
 import "fmt"
 
 func validatePlan(plan Plan, imports map[string]struct{}, queries map[string]Query) error {
+	local := make(map[Ref]Query, len(queries))
+	for id, query := range queries {
+		local[Ref{Symbol: id}] = query
+	}
+	return validatePlanQueries(plan, imports, local, true)
+}
+
+// ValidateQueries completes plan validation against resolved, normalized query
+// declarations. Keys are the exact local or imported references in the plan.
+// Member normalization checks import declarations; this method requires every
+// referenced query before validating bindings, assertions and output types.
+func (plan Plan) ValidateQueries(queries map[Ref]Query) error {
+	imports := make(map[string]struct{})
+	for ref := range queries {
+		if ref.Member != "" {
+			imports[ref.Member] = struct{}{}
+		}
+	}
+	return validatePlanQueries(plan, imports, queries, false)
+}
+
+func validatePlanQueries(plan Plan, imports map[string]struct{}, queries map[Ref]Query, allowUnresolved bool) error {
 	if !validSymbol(plan.ID) || len(plan.Statements) == 0 || len(plan.Statements) > 64 {
 		return fmt.Errorf("%w: plan %q", ErrInvalidSchema, plan.ID)
 	}
@@ -38,12 +60,12 @@ func validatePlan(plan Plan, imports map[string]struct{}, queries map[string]Que
 		if err := validateRef(statement.Query, imports); err != nil {
 			return err
 		}
-		if statement.Query.Member != "" {
-			return fmt.Errorf("%w: imported plan query %q", ErrUnsupported, statement.Query.Member)
-		}
-		query, exists := queries[statement.Query.Symbol]
-		if !exists {
+		query, exists := queries[statement.Query]
+		if !exists && (!allowUnresolved || statement.Query.Member == "") {
 			return fmt.Errorf("%w: query %q", ErrReference, statement.Query.Symbol)
+		}
+		if exists && (query.ID != statement.Query.Symbol || query.Operation == "") {
+			return fmt.Errorf("%w: resolved query %q", ErrInvalidSchema, statement.Query.Symbol)
 		}
 		if err := validatePlanAssertions(statement, query); err != nil {
 			return err
@@ -51,7 +73,7 @@ func validatePlan(plan Plan, imports map[string]struct{}, queries map[string]Que
 		if err := validateQueryParameterCoverage(query); err != nil {
 			return err
 		}
-		if err := validatePlanBindings(statement, query, parameters, previous, queries, used); err != nil {
+		if err := validatePlanBindings(statement, query, parameters, previous, queries, used, allowUnresolved); err != nil {
 			return err
 		}
 		if plan.Method != "" && query.Operation == OperationSelect && (len(query.Projection) == 0 || len(query.Results) == 0) {
@@ -73,7 +95,7 @@ func validatePlan(plan Plan, imports map[string]struct{}, queries map[string]Que
 		if !validExportedGoName(output.GoField) {
 			return fmt.Errorf("%w: plan output field %q", ErrInvalidID, output.GoField)
 		}
-		if _, err := planResult(output.Statement, output.Result, previous, queries); err != nil {
+		if _, err := planResult(output.Statement, output.Result, previous, queries, allowUnresolved); err != nil {
 			return err
 		}
 		if _, exists := outputFields[output.GoField]; exists {
@@ -102,6 +124,9 @@ func validatePlanAssertions(statement PlanStatement, query Query) error {
 		(affected.Set && ((affected.Unbounded && affected.Max != 0) || (!affected.Unbounded && affected.Min > affected.Max))) {
 		return fmt.Errorf("%w: plan statement %q affected row range", ErrInvalidSchema, statement.ID)
 	}
+	if query.Operation == "" {
+		return nil
+	}
 	if query.Operation == OperationSelect {
 		if statement.Cardinality == CardinalityNone || affected.Set {
 			return fmt.Errorf("%w: select plan statement %q assertion", ErrInvalidSchema, statement.ID)
@@ -114,7 +139,7 @@ func validatePlanAssertions(statement PlanStatement, query Query) error {
 	return nil
 }
 
-func validatePlanBindings(statement PlanStatement, query Query, parameters map[string]ScalarType, previous map[string]PlanStatement, queries map[string]Query, used map[string]struct{}) error {
+func validatePlanBindings(statement PlanStatement, query Query, parameters map[string]ScalarType, previous map[string]PlanStatement, queries map[Ref]Query, used map[string]struct{}, allowUnresolved bool) error {
 	targets := make(map[string]ScalarType, len(query.Parameters))
 	for _, parameter := range query.Parameters {
 		targets[parameter.ID] = parameter.Type
@@ -122,7 +147,7 @@ func validatePlanBindings(statement PlanStatement, query Query, parameters map[s
 	bound := make(map[string]struct{}, len(statement.Bindings))
 	for _, binding := range statement.Bindings {
 		kind, exists := targets[binding.Parameter]
-		if !exists {
+		if !validSymbol(binding.Parameter) || (!exists && query.Operation != "") {
 			return fmt.Errorf("%w: plan binding parameter %q", ErrReference, binding.Parameter)
 		}
 		if _, exists := bound[binding.Parameter]; exists {
@@ -132,6 +157,9 @@ func validatePlanBindings(statement PlanStatement, query Query, parameters map[s
 		if binding.Value != (Value{}) {
 			if binding.FromParameter != "" || binding.FromStatement != "" || binding.FromResult != "" {
 				return fmt.Errorf("%w: mixed plan binding sources", ErrInvalidSchema)
+			}
+			if kind == "" {
+				kind = binding.Value.Kind
 			}
 			if err := validateClosedLiteral(binding.Value, kind); err != nil {
 				return fmt.Errorf("plan binding %q: %w", binding.Parameter, err)
@@ -143,7 +171,7 @@ func validatePlanBindings(statement PlanStatement, query Query, parameters map[s
 				return fmt.Errorf("%w: mixed plan binding sources", ErrInvalidSchema)
 			}
 			source, exists := parameters[binding.FromParameter]
-			if !exists || source != kind {
+			if !exists || (kind != "" && source != kind) {
 				return fmt.Errorf("%w: plan binding source parameter %q type", ErrReference, binding.FromParameter)
 			}
 			used[binding.FromParameter] = struct{}{}
@@ -152,21 +180,21 @@ func validatePlanBindings(statement PlanStatement, query Query, parameters map[s
 		if binding.FromStatement == "" || binding.FromResult == "" {
 			return fmt.Errorf("%w: incomplete plan binding source", ErrInvalidSchema)
 		}
-		result, err := planResult(binding.FromStatement, binding.FromResult, previous, queries)
+		result, err := planResult(binding.FromStatement, binding.FromResult, previous, queries, allowUnresolved)
 		if err != nil {
 			return err
 		}
-		if result.Nullable || result.Type != kind {
+		if result.Nullable || (kind != "" && result.Type != "" && result.Type != kind) {
 			return fmt.Errorf("%w: plan binding result %q type or nullability", ErrReference, binding.FromResult)
 		}
 	}
-	if len(bound) != len(targets) {
+	if query.Operation != "" && len(bound) != len(targets) {
 		return fmt.Errorf("%w: statement %q query parameter bindings are incomplete", ErrInvalidSchema, statement.ID)
 	}
 	return nil
 }
 
-func planResult(statementID, resultID string, statements map[string]PlanStatement, queries map[string]Query) (ResultField, error) {
+func planResult(statementID, resultID string, statements map[string]PlanStatement, queries map[Ref]Query, allowUnresolved bool) (ResultField, error) {
 	statement, exists := statements[statementID]
 	if !exists {
 		return ResultField{}, fmt.Errorf("%w: plan result statement %q is not earlier or present", ErrReference, statementID)
@@ -174,7 +202,14 @@ func planResult(statementID, resultID string, statements map[string]PlanStatemen
 	if statement.Cardinality != CardinalityExactlyOne {
 		return ResultField{}, fmt.Errorf("%w: plan result statement %q requires exactly-one cardinality", ErrUnsupported, statementID)
 	}
-	for _, result := range queries[statement.Query.Symbol].Results {
+	if !validSymbol(resultID) {
+		return ResultField{}, fmt.Errorf("%w: plan result %q", ErrReference, resultID)
+	}
+	query, exists := queries[statement.Query]
+	if !exists && allowUnresolved && statement.Query.Member != "" {
+		return ResultField{}, nil
+	}
+	for _, result := range query.Results {
 		if result.ID == resultID {
 			return result, nil
 		}

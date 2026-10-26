@@ -10,7 +10,7 @@ import (
 	"github.com/plystra/data/declaration"
 )
 
-func emitPlanMethod(source *strings.Builder, method analyzer.PlanMethod, artifact PlanArtifact, queries []declaration.Query, packages map[string]string) error {
+func emitPlanMethod(source *strings.Builder, method analyzer.PlanMethod, artifact PlanArtifact, queries map[declaration.Ref]declaration.Query, packages map[string]string) error {
 	resultType := packages[method.ResultPackage] + "." + method.ResultType
 	fmt.Fprintf(source, "\nfunc (provider *Provider) %s(ctx context.Context, request %s.%s) (%s, error) {\nvar zero %s\nif provider == nil || provider.database == nil { return zero, db.ErrUnavailable }\nresult, err := provider.database.Exec(ctx, db.Plan{Statements: []db.Statement{", method.Name, packages[method.RequestPackage], method.RequestType, resultType, resultType)
 	for _, statement := range artifact.Plan.Statements {
@@ -47,7 +47,7 @@ func emitPlanMethod(source *strings.Builder, method analyzer.PlanMethod, artifac
 			if statement.ID != output.Statement {
 				continue
 			}
-			query, ok := findQuery(queries, statement.Query.Symbol)
+			query, ok := queries[statement.Query]
 			if !ok {
 				return fmt.Errorf("missing plan output query")
 			}

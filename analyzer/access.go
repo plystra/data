@@ -8,11 +8,58 @@ import (
 	"github.com/plystra/data/declaration"
 )
 
-func validateAccessMethodShapes(access types.Type, model declaration.Model) ([]QueryMethod, []PlanMethod, error) {
+func (a *analysis) validateImportedPlanAccess() {
+	models := make(map[string]declaration.Model, len(a.result.Roots))
+	invalidRoots := make(map[string]bool)
+	for _, root := range a.result.Roots {
+		models[root.MemberID] = root.Model
+	}
+	for index := range a.result.Roots {
+		root := &a.result.Roots[index]
+		access, pending := a.pendingAccess[root.MemberID]
+		if !pending {
+			continue
+		}
+		invalid := false
+		for _, diagnostic := range a.result.Diagnostics {
+			invalid = invalid || diagnostic.MemberID == root.MemberID
+		}
+		if invalid {
+			invalidRoots[root.MemberID] = true
+			continue
+		}
+		queries, plans, err := validateAccessMethodShapes(access, root.Model, models)
+		if err != nil {
+			a.referenceDiagnostic(*root, CodeAccessContractMismatch, err.Error(), "Use a supported typed query or plan method and map every request and result field explicitly.", root.Symbol)
+			invalidRoots[root.MemberID] = true
+			continue
+		}
+		root.QueryMethods, root.PlanMethods = queries, plans
+		a.seenRoots[root.MemberID] = *root
+	}
+	accepted := a.result.Roots[:0]
+	for _, root := range a.result.Roots {
+		if invalidRoots[root.MemberID] {
+			delete(a.seenRoots, root.MemberID)
+			continue
+		}
+		accepted = append(accepted, root)
+	}
+	a.result.Roots = accepted
+}
+
+func validateAccessMethodShapes(access types.Type, model declaration.Model, imports map[string]declaration.Model) ([]QueryMethod, []PlanMethod, error) {
 	queries := make(map[string]declaration.Query)
+	planQueries := make(map[declaration.Ref]declaration.Query)
 	for _, query := range model.Queries {
+		planQueries[declaration.Ref{Symbol: query.ID}] = query
 		if query.Method != "" {
 			queries[query.Method] = query
+		}
+	}
+	for _, memberID := range model.Imports {
+		for _, query := range imports[memberID].Queries {
+			planQueries[declaration.Ref{Member: memberID, Symbol: query.ID}] = query
 		}
 	}
 	plans := make(map[string]declaration.Plan)
@@ -41,7 +88,7 @@ func validateAccessMethodShapes(access types.Type, model declaration.Model) ([]Q
 		if !ok {
 			return nil, nil, fmt.Errorf("access method %q has no supported query or plan", method.Name())
 		}
-		fact, err := validatePlanMethodShape(method, plan, model.Queries)
+		fact, err := validatePlanMethodShape(method, plan, planQueries)
 		if err != nil {
 			return nil, nil, fmt.Errorf("access method %q: %w", method.Name(), err)
 		}
@@ -52,7 +99,7 @@ func validateAccessMethodShapes(access types.Type, model declaration.Model) ([]Q
 	return queryMethods, planMethods, nil
 }
 
-func validatePlanMethodShape(method *types.Func, plan declaration.Plan, queries []declaration.Query) (PlanMethod, error) {
+func validatePlanMethodShape(method *types.Func, plan declaration.Plan, queries map[declaration.Ref]declaration.Query) (PlanMethod, error) {
 	signature, ok := method.Type().(*types.Signature)
 	if !ok || signature.Variadic() || signature.Params().Len() != 2 || signature.Results().Len() != 2 ||
 		!isContextType(signature.Params().At(0).Type()) ||
@@ -74,14 +121,10 @@ func validatePlanMethodShape(method *types.Func, plan declaration.Plan, queries 
 	if err != nil {
 		return PlanMethod{}, fmt.Errorf("result: %w", err)
 	}
-	byID := make(map[string]declaration.Query, len(queries))
-	for _, query := range queries {
-		byID[query.ID] = query
-	}
 	results := make(map[string]map[string]declaration.ResultField, len(plan.Statements))
 	for _, statement := range plan.Statements {
 		fields := make(map[string]declaration.ResultField)
-		for _, item := range byID[statement.Query.Symbol].Results {
+		for _, item := range queries[statement.Query].Results {
 			fields[item.ID] = item
 		}
 		results[statement.ID] = fields

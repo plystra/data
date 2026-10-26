@@ -29,7 +29,7 @@ type AccessArtifact struct {
 // the assigned models. It supports callable queries and atomic plans;
 // any unsupported callable method rejects the entire output.
 func CompileAccessProviders(members []SchemaMember, roots []analyzer.Root) ([]AccessArtifact, error) {
-	normalized, _, err := normalizeQueryMembers(members)
+	normalized, byMember, err := normalizeQueryMembers(members)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrAccessCompilation, err)
 	}
@@ -76,7 +76,7 @@ func CompileAccessProviders(members []SchemaMember, roots []analyzer.Root) ([]Ac
 		if root.MigrationOnly {
 			continue
 		}
-		source, err := compileAccessProvider(member, root, byPath, byPlan)
+		source, err := compileAccessProvider(member, root, byPath, byPlan, byMember)
 		if err != nil {
 			return nil, fmt.Errorf("%w: member %s: %v", ErrAccessCompilation, member.MemberID, err)
 		}
@@ -193,7 +193,7 @@ func portableAccessPackage(name string) bool {
 	return true
 }
 
-func compileAccessProvider(member SchemaMember, root analyzer.Root, byPath map[string]QueryArtifact, byPlan map[string]PlanArtifact) (string, error) {
+func compileAccessProvider(member SchemaMember, root analyzer.Root, byPath map[string]QueryArtifact, byPlan map[string]PlanArtifact, byMember map[string]SchemaMember) (string, error) {
 	packages := map[string]string{root.AccessPackage: ""}
 	for _, method := range root.QueryMethods {
 		packages[method.RequestPackage] = ""
@@ -272,7 +272,11 @@ func compileAccessProvider(member SchemaMember, root analyzer.Root, byPath map[s
 		if !ok {
 			return "", fmt.Errorf("missing compiled plan")
 		}
-		if err := emitPlanMethod(&source, method, artifact, member.Model.Queries, packages); err != nil {
+		queries, err := resolvePlanQueries(member, selected, byMember)
+		if err != nil {
+			return "", err
+		}
+		if err := emitPlanMethod(&source, method, artifact, queries, packages); err != nil {
 			return "", err
 		}
 	}
