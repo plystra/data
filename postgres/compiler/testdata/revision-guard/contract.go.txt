@@ -8,6 +8,7 @@ type Resource interface {
 	Read(context.Context, Key) (*State, error)
 	AdvanceDirect(context.Context, Expected) (State, error)
 	Advance(context.Context, Change) (Written, error)
+	AdvanceChecked(context.Context, Change) (Written, error)
 	Receipts(context.Context, Empty) ([]Receipt, error)
 }
 

@@ -46,22 +46,22 @@ func TestPostgresEarlierResultBindingsCommitAndRollback(t *testing.T) {
 		t.Fatal("earlier typed result did not reach dependent mutation")
 	}
 	for _, test := range []struct {
-		name string
-		edit func(*database.Plan)
-		want error
+		name, statement string
+		edit            func(*database.Plan)
+		want            error
 	}{
-		{"returning affected mismatch", func(p *database.Plan) { p.Statements[0].Affected = database.ExactAffectedRows(2) }, database.ErrBackend},
-		{"dependent affected mismatch", func(p *database.Plan) { p.Statements[1].Affected = database.ExactAffectedRows(2) }, database.ErrBackend},
-		{"dependent constraint failure", func(p *database.Plan) {
+		{"returning affected mismatch", "create", func(p *database.Plan) { p.Statements[0].Affected = database.ExactAffectedRows(2) }, database.ErrBackend},
+		{"dependent affected mismatch", "dependent", func(p *database.Plan) { p.Statements[1].Affected = database.ExactAffectedRows(2) }, database.ErrBackend},
+		{"dependent constraint failure", "dependent", func(p *database.Plan) {
 			p.Statements[1].SQL = "INSERT INTO children (id,label,active,score,token) VALUES ($1::bigint-1000000,$2,$3,$4,$5)"
 		}, database.ErrForeignKey},
-		{"typed output failure", func(p *database.Plan) {
+		{"typed output failure", "create", func(p *database.Plan) {
 			p.Statements[0].SQL = "INSERT INTO parents (label,active,score,token) VALUES ($1,$2,$3,$4) RETURNING id::text,label,active,score,token"
 		}, database.ErrBackend},
-		{"no earlier row", func(p *database.Plan) {
+		{"no earlier row", "create", func(p *database.Plan) {
 			p.Statements[0].SQL = "INSERT INTO parents (label,active,score,token) SELECT $1,$2,$3,$4 WHERE false RETURNING id,label,active,score,token"
 		}, database.ErrNotFound},
-		{"extra earlier rows", func(p *database.Plan) {
+		{"extra earlier rows", "create", func(p *database.Plan) {
 			p.Statements[0].SQL = "INSERT INTO parents (label,active,score,token) SELECT $1,$2,$3,$4 FROM generate_series(1,2) RETURNING id,label,active,score,token"
 		}, database.ErrBackend},
 	} {
@@ -72,6 +72,10 @@ func TestPostgresEarlierResultBindingsCommitAndRollback(t *testing.T) {
 			if !errors.Is(err, test.want) || len(result.Statements) != 0 || invocation.NewSemanticError("storage_failed", err).Completion() != invocation.CompletionResultKnown {
 				t.Fatalf("failed linked plan = %#v, %v", result, err)
 			}
+			var failed *database.StatementError
+			if !errors.As(err, &failed) || failed.StatementID != test.statement {
+				t.Fatalf("linked failure lost statement %q: %v", test.statement, err)
+			}
 			var count int
 			if err := conn.QueryRow(ctx, "SELECT (SELECT count(*) FROM parents WHERE label=$1) + (SELECT count(*) FROM children WHERE label=$1)", test.name).Scan(&count); err != nil || count != 0 {
 				t.Fatalf("failed plan published database effects: count=%d err=%v", count, err)
@@ -79,11 +83,46 @@ func TestPostgresEarlierResultBindingsCommitAndRollback(t *testing.T) {
 		})
 	}
 	plan := linkedPlan("cancelled")
-	plan.Statements[1] = database.Statement{ID: "wait", SQL: "SELECT $1::bigint FROM pg_sleep(2)", Args: []database.Argument{database.ResultArgument(database.ValueInt64, "create", 0)}, ReturnsRows: true, Cardinality: database.CardinalityExactlyOne, ResultColumns: []database.ResultColumn{{Kind: database.ValueInt64}}}
-	cancelled, cancel := context.WithTimeout(ctx, 75*time.Millisecond)
+	plan.Statements[1] = database.Statement{ID: "wait", SQL: "SELECT $1::bigint FROM pg_sleep(30)", Args: []database.Argument{database.ResultArgument(database.ValueInt64, "create", 0)}, ReturnsRows: true, Cardinality: database.CardinalityExactlyOne, ResultColumns: []database.ResultColumn{{Kind: database.ValueInt64}}}
+	cancelled, cancel := context.WithCancel(ctx)
 	defer cancel()
-	if result, err := provider.Exec(cancelled, plan); len(result.Statements) != 0 || !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("cancelled plan published a result: %#v, %v", result, err)
+	type outcome struct {
+		result database.Result
+		err    error
+	}
+	completed := make(chan outcome, 1)
+	go func() {
+		result, err := provider.Exec(cancelled, plan)
+		completed <- outcome{result, err}
+	}()
+	observer, stop := context.WithTimeout(ctx, 10*time.Second)
+	defer stop()
+	ticker := time.NewTicker(5 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		var waiting bool
+		if err := conn.QueryRow(observer, `SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_stat_activity WHERE datname = current_database() AND state = 'active' AND wait_event = 'PgSleep' AND query = $1)`, plan.Statements[1].SQL).Scan(&waiting); err != nil {
+			t.Fatal("observe statement before cancellation", err)
+		}
+		if waiting {
+			break
+		}
+		select {
+		case <-ticker.C:
+		case <-observer.Done():
+			t.Fatal("wait statement did not start", observer.Err())
+		}
+	}
+	cancel()
+	select {
+	case returned := <-completed:
+		result, err = returned.result, returned.err
+	case <-ctx.Done():
+		t.Fatal("cancelled plan did not finish", ctx.Err())
+	}
+	var failed *database.StatementError
+	if len(result.Statements) != 0 || !errors.Is(err, context.Canceled) || !errors.As(err, &failed) || failed.StatementID != "wait" {
+		t.Fatalf("cancelled plan lost statement identity or published a result: %#v, %v", result, err)
 	}
 	var count int
 	if err := conn.QueryRow(ctx, "SELECT count(*) FROM parents WHERE label='cancelled'").Scan(&count); err != nil || count != 0 {

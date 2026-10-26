@@ -168,13 +168,13 @@ func (provider *Database) Exec(ctx context.Context, plan db.Plan) (db.Result, er
 	for _, statement := range plan.Statements {
 		arguments, err := resolveArguments(statement.Args, plan.Inputs, previous)
 		if err != nil {
-			return db.Result{}, err
+			return db.Result{}, &db.StatementError{StatementID: statement.ID, Err: normalizeError(err, false)}
 		}
 		statement.Args = arguments
 		if statement.ReturnsRows {
 			statementResult, err := queryStatement(ctx, tx, statement)
 			if err != nil {
-				return db.Result{}, normalizeError(err, false)
+				return db.Result{}, &db.StatementError{StatementID: statement.ID, Err: normalizeError(err, false)}
 			}
 			result.Statements = append(result.Statements, statementResult)
 			previous[statement.ID] = statementResult
@@ -182,11 +182,11 @@ func (provider *Database) Exec(ctx context.Context, plan db.Plan) (db.Result, er
 		}
 		tag, err := tx.Exec(ctx, statement.SQL, driverArguments(statement.Args)...)
 		if err != nil {
-			return db.Result{}, normalizeError(err, false)
+			return db.Result{}, &db.StatementError{StatementID: statement.ID, Err: normalizeError(err, false)}
 		}
 		count := uint64(tag.RowsAffected())
 		if !statement.Affected.Accepts(count) {
-			return db.Result{}, fmt.Errorf("%w: affected rows", db.ErrBackend)
+			return db.Result{}, &db.StatementError{StatementID: statement.ID, Err: fmt.Errorf("%w: affected rows", db.ErrBackend)}
 		}
 		result.Statements = append(result.Statements, db.StatementResult{AffectedRows: count})
 	}

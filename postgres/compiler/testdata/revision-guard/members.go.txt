@@ -50,6 +50,17 @@ var Checks = declaration.Member[contract.Resource]{Namespace: "checks", Imports:
 			{ID: "finish", Query: declaration.Ref{Symbol: "finish-receipt"}, Cardinality: "exactly_one", Affected: declaration.AffectedRows{Set: true, Min: 1, Max: 1},
 				Bindings: []declaration.PlanBinding{{Parameter: "receipt", FromParameter: "receipt"}, {Parameter: "revision", FromStatement: "advance", FromResult: "revision"}}},
 		}, Outputs: []declaration.PlanOutput{{Statement: "advance", Result: "id", GoField: "ID"}, {Statement: "finish", Result: "id", GoField: "Receipt"}, {Statement: "finish", Result: "revision", GoField: "Revision"}},
+	}, {ID: "advance-checked", Method: "AdvanceChecked",
+		Parameters: []declaration.Parameter{{ID: "id", Type: "int64", GoField: "ID"}, {ID: "expected", Type: "int64", GoField: "Expected"}, {ID: "receipt", Type: "int64", GoField: "Receipt"}},
+		Statements: []declaration.PlanStatement{
+			{ID: "begin", Query: declaration.Ref{Symbol: "begin-receipt"}, Cardinality: "none", Affected: declaration.AffectedRows{Set: true, Min: 1, Max: 1},
+				Bindings: []declaration.PlanBinding{{Parameter: "receipt", FromParameter: "receipt"}}},
+			{ID: "lookup", Query: declaration.Ref{Symbol: "read"}, Cardinality: "exactly_one", Bindings: []declaration.PlanBinding{{Parameter: "id", FromParameter: "id"}}},
+			{ID: "advance", Query: declaration.Ref{Symbol: "advance"}, Cardinality: "exactly_one", Affected: declaration.AffectedRows{Set: true, Min: 1, Max: 1},
+				Bindings: []declaration.PlanBinding{{Parameter: "id", FromParameter: "id"}, {Parameter: "expected", FromParameter: "expected"}}},
+			{ID: "finish", Query: declaration.Ref{Symbol: "finish-receipt"}, Cardinality: "exactly_one", Affected: declaration.AffectedRows{Set: true, Min: 1, Max: 1},
+				Bindings: []declaration.PlanBinding{{Parameter: "receipt", FromParameter: "receipt"}, {Parameter: "revision", FromStatement: "advance", FromResult: "revision"}}},
+		}, Outputs: []declaration.PlanOutput{{Statement: "advance", Result: "id", GoField: "ID"}, {Statement: "finish", Result: "id", GoField: "Receipt"}, {Statement: "finish", Result: "revision", GoField: "Revision"}},
 	}},
 }
 

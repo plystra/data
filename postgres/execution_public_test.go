@@ -20,6 +20,7 @@ func TestExecPublicNormalizedOutcomes(t *testing.T) {
 	for _, test := range []struct {
 		name, code string
 		dropCommit bool
+		failBegin  bool
 		want       error
 	}{
 		{name: "not found", want: database.ErrNotFound},
@@ -27,10 +28,11 @@ func TestExecPublicNormalizedOutcomes(t *testing.T) {
 		{name: "negative limit", code: "2201W", want: database.ErrInvalidPlan},
 		{name: "negative offset", code: "2201X", want: database.ErrInvalidPlan},
 		{name: "statement unknown", code: "40003", want: database.ErrResultUnknown},
+		{name: "begin failure", code: "53300", failBegin: true, want: database.ErrResourceExhausted},
 		{name: "lost commit acknowledgement", dropCommit: true, want: database.ErrResultUnknown},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			provider, commits := protocolDatabase(t, test.code, test.dropCommit)
+			provider, commits := protocolDatabase(t, test.code, test.dropCommit, test.failBegin)
 			result, err := provider.Exec(context.Background(), database.Plan{Statements: []database.Statement{{
 				ID: "probe", SQL: "SELECT 1", ReturnsRows: true,
 				Cardinality: database.CardinalityExactlyOne, ResultColumns: []database.ResultColumn{{Kind: database.ValueInt64}},
@@ -41,7 +43,19 @@ func TestExecPublicNormalizedOutcomes(t *testing.T) {
 			if strings.Contains(err.Error(), "private") {
 				t.Fatalf("backend detail leaked: %v", err)
 			}
+			var failed *database.StatementError
+			if test.dropCommit || test.failBegin {
+				if errors.As(err, &failed) {
+					t.Fatal("transaction failure was attributed to a statement")
+				}
+			} else if !errors.As(err, &failed) || failed.StatementID != "probe" {
+				t.Fatal("statement failure lost its declared identity")
+			}
 			translated := invocation.NewSemanticError("storage_failed", fmt.Errorf("domain: %w", err))
+			var retained *database.StatementError
+			if errors.As(translated, &retained) != (failed != nil) || retained != failed {
+				t.Fatal("semantic translation changed statement provenance")
+			}
 			if test.want == database.ErrResultUnknown {
 				var marker *invocation.ResultUnknownError
 				if !errors.As(err, &marker) || translated.Completion() != invocation.CompletionResultUnknown || !errors.Is(translated, database.ErrResultUnknown) {
@@ -61,7 +75,7 @@ func TestExecPublicNormalizedOutcomes(t *testing.T) {
 
 // A small PostgreSQL protocol peer makes commit acknowledgement loss
 // deterministic while exercising New, Start and Exec without a private hook.
-func protocolDatabase(t *testing.T, code string, dropCommit bool) (*postgres.Database, <-chan int) {
+func protocolDatabase(t *testing.T, code string, dropCommit, failBegin bool) (*postgres.Database, <-chan int) {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -103,8 +117,12 @@ func protocolDatabase(t *testing.T, code string, dropCommit bool) (*postgres.Dat
 			sql := strings.ToLower(strings.TrimSpace(query.String))
 			switch {
 			case strings.HasPrefix(sql, "begin"):
-				status = 'T'
-				peer.Send(&pgproto3.CommandComplete{CommandTag: []byte("BEGIN")})
+				if failBegin {
+					peer.Send(&pgproto3.ErrorResponse{Severity: "ERROR", Code: code, Message: "private transaction and credentials"})
+				} else {
+					status = 'T'
+					peer.Send(&pgproto3.CommandComplete{CommandTag: []byte("BEGIN")})
+				}
 			case sql == "commit":
 				commits <- 1
 				if dropCommit {
@@ -125,6 +143,13 @@ func protocolDatabase(t *testing.T, code string, dropCommit bool) (*postgres.Dat
 						peer.Send(&pgproto3.DataRow{Values: [][]byte{[]byte("1")}})
 					}
 					peer.Send(&pgproto3.CommandComplete{CommandTag: []byte("SELECT 1")})
+				}
+			case strings.HasPrefix(sql, "update"):
+				if code != "" {
+					status = 'E'
+					peer.Send(&pgproto3.ErrorResponse{Severity: "ERROR", Code: code, Message: "private SQL and credentials"})
+				} else {
+					peer.Send(&pgproto3.CommandComplete{CommandTag: []byte("UPDATE 0")})
 				}
 			default:
 				peer.Send(&pgproto3.CommandComplete{CommandTag: []byte("SELECT 1")})

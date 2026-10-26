@@ -2,6 +2,17 @@ package database
 
 import "errors"
 
+// StatementError identifies a failed statement within an executing plan.
+// Err is normalized by the backend before wrapping; it contains no driver payload.
+// Validation, acquisition, transaction start and commit errors have no statement ID.
+type StatementError struct {
+	StatementID string
+	Err         error
+}
+
+func (err *StatementError) Error() string { return err.Err.Error() }
+func (err *StatementError) Unwrap() error { return err.Err }
+
 var (
 	// ErrInvalidPlan means that a plan cannot be executed safely.
 	ErrInvalidPlan = errors.New("invalid database plan")

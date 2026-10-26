@@ -584,6 +584,23 @@ Kernel's `invocation.NewResultUnknown` runtime marker, including through
 rollback or retried by the provider. An exactly-one lookup with no rows
 preserves `ErrNotFound`; a server-confirmed rollback is a known failure.
 
+Execution-stage statement failures carry `*database.StatementError` with the
+exact declared `StatementID` and normalized `Err`. Use `errors.As` to identify
+the failed guard and `errors.Is` to inspect its category, including after domain
+semantic translation. Error text retains the existing safe category without
+rendering the statement ID or backend payload. Direct query calls use the query
+ID; atomic plans use the authored plan statement ID. Validation, pool
+acquisition, transaction start and commit failures remain plan-level errors.
+A statement ID does not imply a known rollback: `ErrResultUnknown` still retains
+the Kernel completion marker and must not be relabeled as retry-safe.
+
+For example, a plan can insert a receipt, look up the target, conditionally
+advance its revision, and finalize the receipt. Both missing-target and stale
+revision paths retain `ErrNotFound`, but the caller can map only the failed
+revision statement to its own `revision_changed` semantic code. Earlier writes
+roll back and no provisional result is returned. Data does not infer that
+business meaning from the column name or retry either failure.
+
 `database.Plan.Validate` accepts only the closed query cardinalities and
 argument kinds (including explicit `ValueNull`). PostgreSQL validates these
 inputs before acquiring a connection or beginning a transaction; unknown or
@@ -1154,6 +1171,16 @@ and supplying the current revision permits a new invocation using the rolled
 back receipt key. Separate record scopes remain independent. This proves Data
 primitives; domain code still owns single-use semantics, error mapping and
 reconciliation, and the provider never retries a plan implicitly.
+The same fixture also exercises a four-statement plan with separate lookup and
+revision guards. It verifies failed statement IDs, distinct caller-selected
+semantic codes, retained category/completion facts, rollback of earlier receipt
+writes and valid later reuse of the receipt key.
+
+The public protocol and error-provenance checks can be run independently:
+
+```powershell
+go test ./database ./postgres -run '^(TestStatementErrorPreservesCategoryWithoutRenderingIdentity|TestExecPublicNormalizedOutcomes|TestExecMutationStatementFailuresRetainIdentity|TestExecRejectsInvalidInputsBeforePoolAcquisition)$' -count=1
+```
 
 COUNT DISTINCT acceptance validates typed declarations, framed source analysis,
 query/manifest metadata and the public compiler executable:

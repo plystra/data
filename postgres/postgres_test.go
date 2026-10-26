@@ -21,10 +21,18 @@ func TestExecRejectsInvalidInputsBeforePoolAcquisition(t *testing.T) {
 		if !errors.Is(err, database.ErrInvalidPlan) || len(result.Statements) != 0 {
 			t.Fatalf("Exec = %#v, %v; want invalid plan before unavailable pool", result, err)
 		}
+		var failed *database.StatementError
+		if errors.As(err, &failed) {
+			t.Fatal("plan validation failure was attributed to execution of a statement")
+		}
 	}
 	_, err := provider.Exec(context.Background(), database.Plan{Statements: []database.Statement{{ID: "read", SQL: "SELECT $1", ReturnsRows: true, Cardinality: database.CardinalityMany, Args: []database.Argument{database.NullArgument()}}}})
 	if !errors.Is(err, database.ErrUnavailable) {
 		t.Fatalf("explicit NULL rejected: %v", err)
+	}
+	var failed *database.StatementError
+	if errors.As(err, &failed) {
+		t.Fatal("pool acquisition failure was attributed to a statement")
 	}
 }
 

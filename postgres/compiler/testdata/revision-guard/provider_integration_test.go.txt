@@ -18,6 +18,7 @@ import (
 	"github.com/plystra/data/database"
 	"github.com/plystra/data/postgres"
 	"github.com/plystra/kernel/configuration"
+	"github.com/plystra/kernel/invocation"
 )
 
 //go:embed guard.sql
@@ -59,7 +60,7 @@ func TestGeneratedRevisionGuard(t *testing.T) {
 		t.Fatal(err)
 	}
 	var resource contract.Resource = provider
-	for _, id := range []int64{1, 2, 3, 4} {
+	for _, id := range []int64{1, 2, 3, 4, 5} {
 		if count, err := resource.Create(ctx, contract.State{ID: id, Revision: 7}); err != nil || count != 1 {
 			t.Fatal("create initial revision failed", err)
 		}
@@ -107,7 +108,8 @@ func TestGeneratedRevisionGuard(t *testing.T) {
 		}
 		read(t, 1, 8)
 		row, err := resource.AdvanceDirect(ctx, contract.Expected{ID: 1, Expected: 7})
-		if !errors.Is(err, database.ErrNotFound) || row != (contract.State{}) {
+		var failed *database.StatementError
+		if !errors.Is(err, database.ErrNotFound) || !errors.As(err, &failed) || failed.StatementID != "advance" || row != (contract.State{}) {
 			t.Fatalf("stale direct result: %#v, %v", row, err)
 		}
 		row, err = resource.AdvanceDirect(ctx, contract.Expected{ID: 1, Expected: 8})
@@ -187,6 +189,49 @@ func TestGeneratedRevisionGuard(t *testing.T) {
 				t.Fatalf("separate record scope: %#v, %v", row, err)
 			}
 			read(t, id, 8)
+		}
+	})
+	t.Run("domain guard mapping", func(t *testing.T) {
+		for _, test := range []struct {
+			id, expected    int64
+			statement, code string
+		}{
+			{99, 7, "lookup", "not_found"},
+			{5, 6, "advance", "revision_changed"},
+		} {
+			row, err := resource.AdvanceChecked(ctx, contract.Change{ID: test.id, Expected: test.expected, Receipt: 201})
+			var failed *database.StatementError
+			if row != (contract.Written{}) || !errors.Is(err, database.ErrNotFound) || !errors.As(err, &failed) || failed.StatementID != test.statement {
+				t.Fatalf("ambiguous plan failure: %#v, %v", row, err)
+			}
+			code := "not_found"
+			if failed.StatementID == "advance" {
+				code = "revision_changed"
+			}
+			translated := invocation.NewSemanticError(code, err)
+			var retained *database.StatementError
+			if translated.Code() != test.code || translated.Completion() != invocation.CompletionResultKnown || !errors.Is(translated, database.ErrNotFound) || !errors.As(translated, &retained) || retained.StatementID != test.statement {
+				t.Fatal("domain translation lost guard identity, category or completion")
+			}
+			read(t, 5, 7)
+			receipts, err := resource.Receipts(ctx, contract.Empty{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, receipt := range receipts {
+				if receipt.ID == 201 {
+					t.Fatal("failed guard retained earlier receipt")
+				}
+			}
+		}
+		row, err := resource.AdvanceChecked(ctx, contract.Change{ID: 5, Expected: 7, Receipt: 201})
+		if err != nil || row != (contract.Written{ID: 5, Revision: 8, Receipt: 201}) {
+			t.Fatalf("valid checked plan: %#v, %v", row, err)
+		}
+		read(t, 5, 8)
+		receipts, err := resource.Receipts(ctx, contract.Empty{})
+		if err != nil || len(receipts) != 5 || receipts[4] != (contract.Receipt{ID: 201, Revision: 8}) {
+			t.Fatalf("checked result binding: %#v, %v", receipts, err)
 		}
 	})
 }
