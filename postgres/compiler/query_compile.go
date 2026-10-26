@@ -718,6 +718,19 @@ func columnSQL(alias, column string) string {
 
 func predicateSQL(predicate declaration.Predicate, base declaration.Ref, aliases map[declaration.Ref]joinedTable, parameters map[string]queryParameter) (string, error) {
 	switch predicate.Kind {
+	case declaration.PredicateStartsWith:
+		left, column, err := resolvePredicateColumn(predicate.Left, base, aliases)
+		if err != nil {
+			return "", err
+		}
+		if column.Type != declaration.TypeString {
+			return "", fmt.Errorf("starts-with column %s is not text", column.ID)
+		}
+		prefix, err := queryValueSQL(left.table, column.ID, predicate.Value, parameters)
+		if err != nil {
+			return "", err
+		}
+		return "pg_catalog.starts_with(" + columnSQL(left.alias, column.ID) + ", " + prefix + ")", nil
 	case declaration.PredicateEqual, declaration.PredicateNotEqual,
 		declaration.PredicateLess, declaration.PredicateLessEqual,
 		declaration.PredicateGreater, declaration.PredicateGreaterEqual:

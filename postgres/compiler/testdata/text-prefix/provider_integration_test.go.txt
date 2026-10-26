@@ -1,0 +1,101 @@
+//go:build integration
+
+package checks_test
+
+import (
+	"context"
+	"reflect"
+	"testing"
+	"time"
+
+	"example.com/prefixfixture/contract"
+	access "example.com/prefixfixture/dataaccess/database.primary/providers/tree.member/v1"
+	"github.com/plystra/data/postgres"
+	"github.com/plystra/kernel/configuration"
+)
+
+func TestGeneratedTextPrefix(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	resolver, err := configuration.NewResolver(configuration.ResolverOptions{MaximumValueBytes: 4096})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reference, err := configuration.NewEnvironmentReference("PLYSTRA_CHECK_DATABASE_URL")
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret, err := resolver.Resolve(ctx, reference)
+	if err != nil {
+		t.Fatal("resolve test database secret failed")
+	}
+	backend, err := postgres.New(postgres.Config{URL: secret, MaxConnections: 2, HealthTimeout: 5 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := backend.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer backend.Stop(context.Background())
+	provider, err := access.New(backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var resource contract.Resource = provider
+	assertIDs := func(rows []contract.Row, err error, want ...int64) {
+		t.Helper()
+		ids := make([]int64, len(rows))
+		for i, row := range rows {
+			ids[i] = row.ID
+		}
+		if err != nil || len(ids) != len(want) || (len(want) != 0 && !reflect.DeepEqual(ids, want)) {
+			t.Fatalf("row IDs = %v, want %v: %v", ids, want, err)
+		}
+	}
+	for _, test := range []struct {
+		prefix string
+		ids    []int64
+	}{
+		{"/root/", []int64{2, 3}}, {"100%_\\'", []int64{7}}, {"%", nil}, {"_", nil}, {"\\", []int64{14}},
+		{"\u754c/", []int64{9}}, {"\u00e9", []int64{12}}, {"e\u0301", []int64{13}}, {"/ROOT/", nil},
+		{"' OR TRUE --", []int64{15}}, {"absent", nil},
+		{"", []int64{1, 2, 3, 4, 5, 7, 8, 9, 10, 12, 13, 14, 15}},
+	} {
+		rows, err := resource.Prefix(ctx, contract.Filter{Space: "a", Prefix: test.prefix})
+		assertIDs(rows, err, test.ids...)
+		for _, row := range rows {
+			if row.Path == nil {
+				t.Fatal("NULL path passed prefix filter")
+			}
+		}
+	}
+	rows, err := resource.Literal(ctx, contract.Scope{Space: "a"})
+	assertIDs(rows, err, 7)
+	rows, err = resource.Subtree(ctx, contract.Page{Space: "a", Anchor: 1, Prefix: "/root/", PageSize: 2})
+	assertIDs(rows, err, 1, 2)
+	rows, err = resource.Subtree(ctx, contract.Page{Space: "a", Anchor: 1, Prefix: "/root/", After: 2, PageSize: 2})
+	assertIDs(rows, err, 3)
+	rows, err = resource.Subtree(ctx, contract.Page{Space: "a", Anchor: 1, Prefix: "/root/", After: 3, PageSize: 2})
+	assertIDs(rows, err)
+	rows, err = resource.Joined(ctx, contract.Filter{Space: "a", Prefix: "team%_\\"})
+	assertIDs(rows, err, 2)
+	rows, err = resource.Joined(ctx, contract.Filter{Space: "a", Prefix: ""})
+	assertIDs(rows, err, 2, 3, 11)
+	if rows[2].Path != nil {
+		t.Fatal("nullable projected path changed through joined predicate")
+	}
+	if n, err := resource.Rename(ctx, contract.Rename{Space: "a", Prefix: "/root/", Path: "/moved/"}); err != nil || n != 2 {
+		t.Fatalf("prefix update = %d: %v", n, err)
+	}
+	rows, err = resource.Prefix(ctx, contract.Filter{Space: "a", Prefix: "/moved/"})
+	assertIDs(rows, err, 2, 3)
+	rows, err = resource.Prefix(ctx, contract.Filter{Space: "b", Prefix: "/root/"})
+	assertIDs(rows, err, 6)
+	if n, err := resource.Remove(ctx, contract.Filter{Space: "a", Prefix: "/moved/"}); err != nil || n != 2 {
+		t.Fatalf("prefix delete = %d: %v", n, err)
+	}
+	rows, err = resource.Prefix(ctx, contract.Filter{Space: "a", Prefix: "/moved/"})
+	assertIDs(rows, err)
+	rows, err = resource.Subtree(ctx, contract.Page{Space: "a", Anchor: 1, Prefix: "/root/", PageSize: 5})
+	assertIDs(rows, err, 1)
+}

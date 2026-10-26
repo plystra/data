@@ -242,6 +242,16 @@ Projections, ordering, limit, offset, and cross-Resource references are
 validated before lowering. Analysis checks scalar types across local and
 imported predicate columns, literals, and named parameters before backend
 selection; PostgreSQL lowering repeats the check before emitting SQL.
+`declaration.PredicateStartsWith` (`starts-with`) filters one introduced text
+column by a text literal or existing string parameter. `Right` must be empty
+and `Items` absent. PostgreSQL emits `pg_catalog.starts_with(column, prefix)`;
+percent signs, underscores and backslashes are literal characters. Matching is
+case-sensitive and does not normalize Unicode. An empty prefix matches every
+non-null text value, including empty text; a NULL column remains SQL unknown
+and does not pass this filter. It composes with existing AND/OR predicates,
+joins and SELECT pagination, and can filter UPDATE or DELETE targets. CHECK
+and HAVING do not accept this predicate. Tree delimiters, scope and authority
+remain application-owned; a prefix alone does not establish subtree access.
 Ordinary `Ordering.Column` names a source column, even when a projected output
 has the same name. Without joins, lowering qualifies a shadowed source column
 with its table name so PostgreSQL cannot sort by a different output value.
@@ -872,6 +882,21 @@ build tag. Its named generated consumer runs normally and with race
 instrumentation, covering zero, changing and maximum signed limits, cursor
 filtering, imported tables, grouped limits, all three plan-binding sources,
 negative-limit error normalization, rollback and a valid subsequent invocation.
+
+Text-prefix acceptance stages real sources, validates framed analysis/emission
+and builds the generated public Resource provider:
+
+```powershell
+go test ./postgres/compiler -run '^(TestCompileQueriesTextPrefix|TestTextPrefixRejectsInvalidIntent|TestTextPrefixRejectsCheckAndHaving|TestGeneratedTextPrefixBuildsFromSource|TestGeneratedTextPrefixRejectsInvalidSource)$' -count=1
+go test ./cmd/plystra-data-compiler -run '^TestCompilerCommandValidatesTextPrefix$' -count=1
+```
+
+`TestGeneratedTextPrefixPostgres` uses the same integration configuration and
+runs only its named generated consumer in normal and race modes. It verifies
+delimiter-aware subtree paging with explicit scope and anchor predicates,
+literal special characters, Unicode, empty versus NULL text, imported tables,
+LEFT JOIN filters and scoped UPDATE/DELETE affected rows. This is a generic
+text operation; it does not implement AuthZ authority or a tree data model.
 
 The imported-plan fixture stages authored Go sources, validates framed analysis
 and emission, and builds both generated providers:

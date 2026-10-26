@@ -1,0 +1,35 @@
+package contract
+
+import "context"
+
+//plystra:resource tree.access/v1
+type Resource interface {
+	Subtree(context.Context, Page) ([]Row, error)
+	Prefix(context.Context, Filter) ([]Row, error)
+	Literal(context.Context, Scope) ([]Row, error)
+	Joined(context.Context, Filter) ([]Row, error)
+	Rename(context.Context, Rename) (uint64, error)
+	Remove(context.Context, Filter) (uint64, error)
+}
+
+type Scope struct{ Space string }
+type Filter struct {
+	Space  string
+	Prefix string
+}
+type Page struct {
+	Space    string
+	Anchor   int64
+	Prefix   string
+	After    int64
+	PageSize int64
+}
+type Rename struct {
+	Space  string
+	Prefix string
+	Path   string
+}
+type Row struct {
+	ID   int64
+	Path *string
+}
