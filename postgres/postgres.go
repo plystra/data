@@ -430,6 +430,8 @@ func normalizeError(err error, commit bool) (normalized error) {
 			return db.ErrResultUnknown
 		}
 		switch pgError.Code {
+		case "2201W":
+			return db.ErrInvalidPlan
 		case "23505", "23P01":
 			return db.ErrConflict
 		case "23503":

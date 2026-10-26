@@ -24,6 +24,7 @@ func TestExecPublicNormalizedOutcomes(t *testing.T) {
 	}{
 		{name: "not found", want: database.ErrNotFound},
 		{name: "conflict", code: "23505", want: database.ErrConflict},
+		{name: "negative limit", code: "2201W", want: database.ErrInvalidPlan},
 		{name: "statement unknown", code: "40003", want: database.ErrResultUnknown},
 		{name: "lost commit acknowledgement", dropCommit: true, want: database.ErrResultUnknown},
 	} {

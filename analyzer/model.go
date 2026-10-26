@@ -635,6 +635,12 @@ func (d modelDecoder) queries(value ast.Expr) ([]declaration.Query, error) {
 				return nil, err
 			}
 		}
+		if field, ok := fields["LimitParameter"]; ok {
+			query.LimitParameter, err = d.string(field)
+			if err != nil {
+				return nil, err
+			}
+		}
 		if field, ok := fields["Offset"]; ok {
 			query.Offset, err = d.uint64(field)
 			if err != nil {

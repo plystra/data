@@ -1,0 +1,21 @@
+package contract
+
+import "context"
+
+//plystra:resource pages.access/v1
+type Resource interface {
+	List(context.Context, PageRequest) ([]Row, error)
+	Groups(context.Context, LimitRequest) ([]Group, error)
+	InsertAndRead(context.Context, WriteRequest) (Written, error)
+	ResultBound(context.Context, Key) (Written, error)
+	LiteralBound(context.Context, Empty) (Empty, error)
+}
+
+type PageRequest struct { After int64; PageSize int64 }
+type LimitRequest struct { PageSize int64 }
+type WriteRequest struct { ID int64; PageSize int64 }
+type Key struct { ID int64 }
+type Written struct { ID int64 }
+type Empty struct{}
+type Row struct { ID int64; Category string }
+type Group struct { Category string; Total int64 }

@@ -77,14 +77,15 @@ type StagedArtifact struct {
 // QueryMetadata binds the typed invocation contract to a staged SQL artifact.
 // Parameters are in PostgreSQL positional-placeholder order.
 type QueryMetadata struct {
-	ID         string                    `json:"id"`
-	Operation  declaration.OperationKind `json:"operation"`
-	Parameters []declaration.Parameter   `json:"parameters"`
-	Projection []declaration.Projection  `json:"projection"`
-	GroupBy    []declaration.ColumnRef   `json:"group_by"`
-	Having     *declaration.Predicate    `json:"having,omitempty"`
-	Results    []declaration.ResultField `json:"results"`
-	Conflict   *declaration.Conflict     `json:"conflict,omitempty"`
+	ID             string                    `json:"id"`
+	Operation      declaration.OperationKind `json:"operation"`
+	Parameters     []declaration.Parameter   `json:"parameters"`
+	Projection     []declaration.Projection  `json:"projection"`
+	GroupBy        []declaration.ColumnRef   `json:"group_by"`
+	Having         *declaration.Predicate    `json:"having,omitempty"`
+	Results        []declaration.ResultField `json:"results"`
+	Conflict       *declaration.Conflict     `json:"conflict,omitempty"`
+	LimitParameter string                    `json:"limit_parameter,omitempty"`
 }
 
 // PlanMetadata binds one staged executable plan to its accepted declaration.
@@ -907,10 +908,11 @@ func safePath(value string) bool {
 func metadataForQuery(query declaration.Query) QueryMetadata {
 	metadata := QueryMetadata{
 		ID: query.ID, Operation: query.Operation,
-		Parameters: append([]declaration.Parameter{}, query.Parameters...),
-		Projection: append([]declaration.Projection{}, query.Projection...),
-		GroupBy:    append([]declaration.ColumnRef{}, query.GroupBy...),
-		Results:    append([]declaration.ResultField{}, query.Results...),
+		LimitParameter: query.LimitParameter,
+		Parameters:     append([]declaration.Parameter{}, query.Parameters...),
+		Projection:     append([]declaration.Projection{}, query.Projection...),
+		GroupBy:        append([]declaration.ColumnRef{}, query.GroupBy...),
+		Results:        append([]declaration.ResultField{}, query.Results...),
 	}
 	if query.Having.Kind != "" {
 		having := clonePredicate(query.Having)

@@ -542,7 +542,7 @@ type Predicate struct { Kind PredicateKind; Left ColumnRef; Right ColumnRef; Val
 type ResultField struct { ID string; Source string; Type ScalarType; Nullable bool }
 type OrderingDirection string
 type Ordering struct { Table Ref; Column string; Direction OrderingDirection }
-type Query struct { ID string; Operation OperationKind; Table Ref; Joins []Join; Parameters []Parameter; GroupBy []ColumnRef; Projection []Projection; Having Predicate; Ordering []Ordering; Results []ResultField; Limit uint64; HasLimit bool; Offset uint64; HasOffset bool }
+type Query struct { ID string; Operation OperationKind; Table Ref; Joins []Join; Parameters []Parameter; GroupBy []ColumnRef; Projection []Projection; Having Predicate; Ordering []Ordering; Results []ResultField; Limit uint64; HasLimit bool; LimitParameter string; Offset uint64; HasOffset bool }
 `
 	modelSource := `package model
 import "github.com/plystra/data/declaration"
@@ -570,6 +570,23 @@ var Accounts = declaration.Member[declaration.NoAccess]{
 	valid := run(t, modelSource)
 	if valid.Status != protocol.StatusSucceeded || !valid.Output.Valid || len(valid.Output.Roots) != 1 || len(valid.Output.Roots[0].Model.Queries[0].Projection) != 3 || len(valid.Output.Roots[0].Model.Queries[0].Ordering) != 2 || len(valid.Output.Roots[0].Model.Queries[0].Joins) != 1 || valid.Output.Roots[0].Model.Queries[0].Limit != 2 || valid.Output.Roots[0].Model.Queries[0].Offset != 1 {
 		t.Fatalf("valid grouped analysis = %#v", valid)
+	}
+	parameterSource := strings.Replace(modelSource, `HasLimit: true, Limit: 2`, `LimitParameter: "maximum", Parameters: []declaration.Parameter{{ID: "maximum", Type: "int64"}}`, 1)
+	parameterized := run(t, parameterSource)
+	if parameterized.Status != protocol.StatusSucceeded || !parameterized.Output.Valid || len(parameterized.Output.Roots) != 1 || parameterized.Output.Roots[0].Model.Queries[0].LimitParameter != "maximum" {
+		t.Fatalf("parameterized grouped limit = %#v", parameterized.Diagnostics)
+	}
+	for _, test := range []struct{ name, source string }{
+		{"missing limit parameter", strings.Replace(parameterSource, `LimitParameter: "maximum"`, `LimitParameter: "missing"`, 1)},
+		{"wrong limit parameter type", strings.Replace(parameterSource, `ID: "maximum", Type: "int64"`, `ID: "maximum", Type: "uint64"`, 1)},
+		{"mixed limit sources", strings.Replace(parameterSource, `LimitParameter: "maximum"`, `HasLimit: true, LimitParameter: "maximum"`, 1)},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			invalid := run(t, test.source)
+			if invalid.Status != protocol.StatusRejected || invalid.Output.Valid || len(invalid.Diagnostics) != 1 || invalid.Diagnostics[0].Code != analyzer.CodeInvalidRootShape {
+				t.Fatalf("invalid parameterized limit = %#v", invalid.Diagnostics)
+			}
+		})
 	}
 	for _, test := range []struct{ name, source string }{
 		{"wrong value type", strings.Replace(modelSource, `Value: declaration.Value{Kind: "int64", Set: true, Int64: 1}`, `Value: declaration.Value{Kind: "string", Set: true, String: "1"}`, 1)},

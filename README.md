@@ -113,7 +113,8 @@ result bindings use the same codec. Negative, fractional, non-finite, or
 out-of-range numeric results fail decoding and roll back the transaction
 without publishing partial results.
 Every parameter of a directly callable query must be used by an assignment,
-predicate, or grouped `HAVING` expression; unused request fields fail analysis.
+predicate, grouped `HAVING` expression, or `LimitParameter`; unused request
+fields fail analysis.
 Callable atomic plans accept 1-64 ordered local or explicitly imported SELECT,
 INSERT, UPDATE, or DELETE query references on the same named database Resource.
 `Plan.Parameters []Parameter` declares typed inputs;
@@ -276,8 +277,9 @@ of a `LEFT JOIN` remains nullable even when `HAVING IS NOT NULL` filters rows.
 Grouped ordering names only projected output names without table qualifiers;
 PostgreSQL emits an alias-qualified grouping column for joined queries, a
 base-table-qualified column without joins, or an aggregate expression. Grouped
-queries may use literal `LIMIT` and `OFFSET` when ordering includes every
-projected grouping key; an aggregate output may precede those keys. Explicit
+queries may use literal or parameterized `LIMIT` and literal `OFFSET` when
+ordering includes every projected grouping key; an aggregate output may precede
+those keys. Explicit
 zero bounds are allowed. Values without their presence flag or beyond
 PostgreSQL's signed 64-bit range are rejected before SQL emission. An ungrouped
 aggregate query still cannot use ordering, limit, or offset. A grouped query may
@@ -300,6 +302,25 @@ empty input (or no non-null values) produces SQL NULL. Other aggregate functions
 remain unsupported. `COUNT(*)` cannot name a table; count an
 introduced column to exclude unmatched LEFT JOIN rows. Queries without joins
 retain their existing SQL bytes.
+
+A SELECT may declare `LimitParameter: "page-size"` to use one existing named
+`int64` parameter as its row limit. That parameter maps to an authored `int64`
+request field and may also appear in predicates. `LimitParameter` is exclusive
+with `HasLimit` and a nonzero literal `Limit`; it is not an expression or a
+separate parameter inventory. PostgreSQL emits the parameter's existing
+positional placeholder. Zero returns no rows; positive values through
+9223372036854775807 are accepted. The existing grouped ordering requirements
+still apply, and ungrouped aggregates and mutations cannot use this bound.
+Offset remains literal-only.
+
+Atomic plans can bind the limit through a plan input, a closed `int64` literal,
+or an earlier non-null `int64` result from an `exactly_one` statement under the
+existing binding rules. A statically negative plan literal fails resolved
+declaration validation. PostgreSQL rejects a negative live input or earlier
+result during execution; the Resource returns `database.ErrInvalidPlan`,
+publishes no partial results, and rolls back earlier statements. It does not
+clamp or retry the request. Query metadata retains `limit_parameter` when set;
+literal-only queries retain their SQL and metadata form.
 `postgres/compiler.CompileMigrations(members, compiler, history)` lowers
 immutable migration operations into planner-validated SQL artifacts with logical
 and compiled digests, predecessor identity, compiler identity, and PostgreSQL
@@ -838,6 +859,19 @@ unmatched joins, matched all-null values and present zero values have separate
 assertions. Schema migrations and seed inserts use public compiler APIs; only
 test database creation/removal uses handwritten SQL. This bounded fixture does
 not establish the complete generated-contract or backend compatibility gate.
+
+Parameterized-limit acceptance stages real sources, validates framed
+analysis/emission and builds the generated access provider:
+
+```powershell
+go test ./postgres/compiler -run '^(TestCompileQueriesParameterLimit|TestParameterLimitRejectsInvalidDeclarations|TestParameterLimitPlanLiteralBounds|TestParameterLimitImportedPlanLiteralBounds|TestCompileQueriesParameterLimitGroupedJoin|TestGeneratedParameterLimitBuildsFromSource|TestGeneratedParameterLimitRejectsInvalidSource)$' -count=1
+```
+
+`TestGeneratedParameterLimitPostgres` uses the same integration environment and
+build tag. Its named generated consumer runs normally and with race
+instrumentation, covering zero, changing and maximum signed limits, cursor
+filtering, imported tables, grouped limits, all three plan-binding sources,
+negative-limit error normalization, rollback and a valid subsequent invocation.
 
 The imported-plan fixture stages authored Go sources, validates framed analysis
 and emission, and builds both generated providers:

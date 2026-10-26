@@ -21,6 +21,7 @@ func TestNormalizeErrorClassifiesBoundedBackendErrors(t *testing.T) {
 	}{
 		{name: "no rows", err: pgx.ErrNoRows, want: db.ErrNotFound},
 		{name: "Data not found", err: db.ErrNotFound, want: db.ErrNotFound},
+		{name: "negative limit", err: postgresError("2201W"), want: db.ErrInvalidPlan},
 		{name: "confirmed commit rollback", err: pgx.ErrTxCommitRollback, commit: true, want: db.ErrBackend},
 		{name: "unique conflict", err: postgresError("23505"), want: db.ErrConflict},
 		{name: "exclusion conflict", err: postgresError("23P01"), want: db.ErrConflict},

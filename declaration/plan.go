@@ -164,6 +164,9 @@ func validatePlanBindings(statement PlanStatement, query Query, parameters map[s
 			if err := validateClosedLiteral(binding.Value, kind); err != nil {
 				return fmt.Errorf("plan binding %q: %w", binding.Parameter, err)
 			}
+			if binding.Parameter == query.LimitParameter && binding.Value.Int64 < 0 {
+				return fmt.Errorf("%w: plan limit literal is negative", ErrInvalidSchema)
+			}
 			continue
 		}
 		if binding.FromParameter != "" {

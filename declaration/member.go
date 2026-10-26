@@ -212,26 +212,27 @@ const (
 
 // Query is deterministic typed query intent. SQL text is deliberately absent.
 type Query struct {
-	ID          string        `json:"id"`
-	Method      string        `json:"method,omitempty"`
-	Cardinality Cardinality   `json:"cardinality,omitempty"`
-	Operation   OperationKind `json:"operation"`
-	Table       Ref           `json:"table"`
-	Joins       []Join        `json:"joins,omitempty"`
-	Parameters  []Parameter   `json:"parameters,omitempty"`
-	Assignments []Assignment  `json:"assignments,omitempty"`
-	Conflict    Conflict      `json:"conflict,omitempty"`
-	Projection  []Projection  `json:"projection,omitempty"`
-	GroupBy     []ColumnRef   `json:"group_by,omitempty"`
-	Having      Predicate     `json:"having,omitempty"`
-	Returning   []Projection  `json:"returning,omitempty"`
-	Results     []ResultField `json:"results,omitempty"`
-	Predicate   Predicate     `json:"predicate,omitempty"`
-	Ordering    []Ordering    `json:"ordering,omitempty"`
-	Limit       uint64        `json:"limit,omitempty"`
-	HasLimit    bool          `json:"has_limit,omitempty"`
-	Offset      uint64        `json:"offset,omitempty"`
-	HasOffset   bool          `json:"has_offset,omitempty"`
+	ID             string        `json:"id"`
+	Method         string        `json:"method,omitempty"`
+	Cardinality    Cardinality   `json:"cardinality,omitempty"`
+	Operation      OperationKind `json:"operation"`
+	Table          Ref           `json:"table"`
+	Joins          []Join        `json:"joins,omitempty"`
+	Parameters     []Parameter   `json:"parameters,omitempty"`
+	Assignments    []Assignment  `json:"assignments,omitempty"`
+	Conflict       Conflict      `json:"conflict,omitempty"`
+	Projection     []Projection  `json:"projection,omitempty"`
+	GroupBy        []ColumnRef   `json:"group_by,omitempty"`
+	Having         Predicate     `json:"having,omitempty"`
+	Returning      []Projection  `json:"returning,omitempty"`
+	Results        []ResultField `json:"results,omitempty"`
+	Predicate      Predicate     `json:"predicate,omitempty"`
+	Ordering       []Ordering    `json:"ordering,omitempty"`
+	Limit          uint64        `json:"limit,omitempty"`
+	HasLimit       bool          `json:"has_limit,omitempty"`
+	LimitParameter string        `json:"limit_parameter,omitempty"`
+	Offset         uint64        `json:"offset,omitempty"`
+	HasOffset      bool          `json:"has_offset,omitempty"`
 }
 
 func (query Query) MarshalJSON() ([]byte, error) {
@@ -865,6 +866,7 @@ func validateCheck(table Table, predicate Predicate) error {
 }
 
 func validateQuery(query Query, imports map[string]struct{}, tables map[string]Table) error {
+	hasLimit := query.HasLimit || query.LimitParameter != ""
 	if !validSymbol(query.ID) || !validOperation(query.Operation) || query.Table.Symbol == "" {
 		return fmt.Errorf("%w: query %q", ErrInvalidSchema, query.ID)
 	}
@@ -946,21 +948,26 @@ func validateQuery(query Query, imports map[string]struct{}, tables map[string]T
 		}
 		parameters[parameter.ID] = parameter.Type
 	}
+	if query.LimitParameter != "" {
+		if query.HasLimit || query.Limit != 0 || parameters[query.LimitParameter] != TypeInt64 {
+			return fmt.Errorf("%w: query limit requires one int64 parameter and no literal bound", ErrInvalidSchema)
+		}
+	}
 	switch query.Operation {
 	case OperationSelect:
 		if len(query.Assignments) != 0 || len(query.Returning) != 0 {
 			return fmt.Errorf("%w: select query assignments", ErrInvalidSchema)
 		}
 	case OperationInsert:
-		if len(query.Predicate.Items) != 0 || query.Predicate.Kind != "" || len(query.Ordering) != 0 || len(query.GroupBy) != 0 || query.HasLimit || query.HasOffset || len(query.Projection) != 0 {
+		if len(query.Predicate.Items) != 0 || query.Predicate.Kind != "" || len(query.Ordering) != 0 || len(query.GroupBy) != 0 || hasLimit || query.HasOffset || len(query.Projection) != 0 {
 			return fmt.Errorf("%w: insert query shape", ErrInvalidSchema)
 		}
 	case OperationUpdate:
-		if len(query.Assignments) == 0 || query.Predicate.Kind == "" || len(query.Ordering) != 0 || len(query.GroupBy) != 0 || query.HasLimit || query.HasOffset || len(query.Projection) != 0 {
+		if len(query.Assignments) == 0 || query.Predicate.Kind == "" || len(query.Ordering) != 0 || len(query.GroupBy) != 0 || hasLimit || query.HasOffset || len(query.Projection) != 0 {
 			return fmt.Errorf("%w: update query shape", ErrInvalidSchema)
 		}
 	case OperationDelete:
-		if len(query.Assignments) != 0 || query.Predicate.Kind == "" || len(query.Ordering) != 0 || len(query.GroupBy) != 0 || query.HasLimit || query.HasOffset || len(query.Projection) != 0 {
+		if len(query.Assignments) != 0 || query.Predicate.Kind == "" || len(query.Ordering) != 0 || len(query.GroupBy) != 0 || hasLimit || query.HasOffset || len(query.Projection) != 0 {
 			return fmt.Errorf("%w: delete query shape", ErrInvalidSchema)
 		}
 	}
@@ -1091,7 +1098,7 @@ func validateQuery(query Query, imports map[string]struct{}, tables map[string]T
 			}
 		}
 	}
-	if aggregateOutputs != 0 && len(query.GroupBy) == 0 && (len(query.Ordering) != 0 || query.HasLimit || query.HasOffset) {
+	if aggregateOutputs != 0 && len(query.GroupBy) == 0 && (len(query.Ordering) != 0 || hasLimit || query.HasOffset) {
 		return fmt.Errorf("%w: aggregate query modifiers", ErrUnsupported)
 	}
 	for _, projection := range outputs {
@@ -1246,7 +1253,7 @@ func validateQuery(query Query, imports map[string]struct{}, tables map[string]T
 			}
 		}
 	}
-	if len(query.GroupBy) != 0 && (query.HasLimit || query.HasOffset) {
+	if len(query.GroupBy) != 0 && (hasLimit || query.HasOffset) {
 		for _, group := range query.GroupBy {
 			output := ""
 			for _, projection := range query.Projection {
@@ -1280,6 +1287,9 @@ func validateQuery(query Query, imports map[string]struct{}, tables map[string]T
 
 func validateQueryParameterCoverage(query Query) error {
 	used := make(map[string]struct{}, len(query.Parameters))
+	if query.LimitParameter != "" {
+		used[query.LimitParameter] = struct{}{}
+	}
 	for _, assignment := range query.Assignments {
 		if assignment.Value.Parameter != "" {
 			used[assignment.Value.Parameter] = struct{}{}

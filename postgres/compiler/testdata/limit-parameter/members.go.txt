@@ -1,0 +1,71 @@
+package model
+
+import (
+	"example.com/limitfixture/contract"
+	"github.com/plystra/data/declaration"
+)
+
+//plystra:data pages.member/v1
+var Pages = declaration.Member[contract.Resource]{
+	Namespace: "pages",
+	Imports: []string{"catalog.member/v1"},
+	Tables: []declaration.Table{{ID: "writes", Columns: []declaration.Column{{ID: "id", Type: "int64"}},
+		Constraints: []declaration.Constraint{{ID: "writes-pk", Kind: "primary-key", Columns: []string{"id"}}},
+	}},
+	Queries: []declaration.Query{
+		{ID: "list", Method: "List", Cardinality: "many", Operation: "select",
+			Table: declaration.Ref{Member: "catalog.member/v1", Symbol: "records"},
+			Parameters: []declaration.Parameter{{ID: "page-size", GoField: "PageSize", Type: "int64"}, {ID: "after", GoField: "After", Type: "int64"}},
+			Projection: []declaration.Projection{{Column: "id"}, {Column: "category"}},
+			Results: []declaration.ResultField{{ID: "id", Source: "id", GoField: "ID", Type: "int64"}, {ID: "category", Source: "category", GoField: "Category", Type: "string"}},
+			Predicate: declaration.Predicate{Kind: "greater", Left: declaration.ColumnRef{Column: "id"}, Value: declaration.Value{Kind: "int64", Set: true, Parameter: "after"}},
+			Ordering: []declaration.Ordering{{Column: "id", Direction: "asc"}},
+			LimitParameter: "page-size",
+		},
+		{ID: "groups", Method: "Groups", Cardinality: "many", Operation: "select",
+			Table: declaration.Ref{Member: "catalog.member/v1", Symbol: "records"},
+			Parameters: []declaration.Parameter{{ID: "page-size", GoField: "PageSize", Type: "int64"}},
+			Projection: []declaration.Projection{{Column: "category"}, {Aggregate: "count", Alias: "total"}},
+			Results: []declaration.ResultField{{ID: "category", Source: "category", GoField: "Category", Type: "string"}, {ID: "total", Source: "total", GoField: "Total", Type: "int64"}},
+			GroupBy: []declaration.ColumnRef{{Column: "category"}},
+			Ordering: []declaration.Ordering{{Column: "category", Direction: "asc"}},
+			LimitParameter: "page-size",
+		},
+		{ID: "create", Operation: "insert", Table: declaration.Ref{Symbol: "writes"},
+			Parameters: []declaration.Parameter{{ID: "id", Type: "int64"}},
+			Assignments: []declaration.Assignment{{Column: "id", Value: declaration.Value{Kind: "int64", Set: true, Parameter: "id"}}},
+			Returning: []declaration.Projection{{Column: "id"}},
+			Results: []declaration.ResultField{{ID: "id", Source: "id", Type: "int64"}},
+		},
+	},
+	Plans: []declaration.Plan{
+		{ID: "insert-and-read", Method: "InsertAndRead",
+			Parameters: []declaration.Parameter{{ID: "id", GoField: "ID", Type: "int64"}, {ID: "page-size", GoField: "PageSize", Type: "int64"}},
+			Statements: []declaration.PlanStatement{
+				{ID: "create", Query: declaration.Ref{Symbol: "create"}, Cardinality: "exactly_one", Affected: declaration.AffectedRows{Set: true, Min: 1, Max: 1}, Bindings: []declaration.PlanBinding{{Parameter: "id", FromParameter: "id"}}},
+				{ID: "read", Query: declaration.Ref{Symbol: "list"}, Cardinality: "many", Bindings: []declaration.PlanBinding{{Parameter: "after", Value: declaration.Value{Kind: "int64", Set: true, Int64: 0}}, {Parameter: "page-size", FromParameter: "page-size"}}},
+			},
+			Outputs: []declaration.PlanOutput{{Statement: "create", Result: "id", GoField: "ID"}},
+		},
+		{ID: "result-bound", Method: "ResultBound",
+			Parameters: []declaration.Parameter{{ID: "id", GoField: "ID", Type: "int64"}},
+			Statements: []declaration.PlanStatement{
+				{ID: "create", Query: declaration.Ref{Symbol: "create"}, Cardinality: "exactly_one", Affected: declaration.AffectedRows{Set: true, Min: 1, Max: 1}, Bindings: []declaration.PlanBinding{{Parameter: "id", FromParameter: "id"}}},
+				{ID: "read", Query: declaration.Ref{Symbol: "list"}, Cardinality: "many", Bindings: []declaration.PlanBinding{{Parameter: "after", Value: declaration.Value{Kind: "int64", Set: true, Int64: 0}}, {Parameter: "page-size", FromStatement: "create", FromResult: "id"}}},
+			},
+			Outputs: []declaration.PlanOutput{{Statement: "create", Result: "id", GoField: "ID"}},
+		},
+		{ID: "literal-bound", Method: "LiteralBound",
+			Statements: []declaration.PlanStatement{{ID: "read", Query: declaration.Ref{Symbol: "list"}, Cardinality: "many", Bindings: []declaration.PlanBinding{{Parameter: "after", Value: declaration.Value{Kind: "int64", Set: true, Int64: 0}}, {Parameter: "page-size", Value: declaration.Value{Kind: "int64", Set: true, Int64: 2}}}}},
+		},
+	},
+}
+
+//plystra:data catalog.member/v1
+var Catalog = declaration.Member[declaration.NoAccess]{Namespace: "catalog",
+	Tables: []declaration.Table{{ID: "records", Columns: []declaration.Column{{ID: "id", Type: "int64"}, {ID: "category", Type: "string"}},
+		Constraints: []declaration.Constraint{{ID: "records-pk", Kind: "primary-key", Columns: []string{"id"}}},
+	}},
+}
+
+func init() { panic("declaration initialization must not execute") }

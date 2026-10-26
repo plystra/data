@@ -268,6 +268,8 @@ func compileSelect(owner, tableMember SchemaMember, table declaration.Table, que
 	}
 	if query.HasLimit {
 		fmt.Fprintf(&sql, " LIMIT %s", strconv.FormatUint(query.Limit, 10))
+	} else if query.LimitParameter != "" {
+		fmt.Fprintf(&sql, " LIMIT $%d", parameters[query.LimitParameter].index)
 	}
 	if query.HasOffset {
 		fmt.Fprintf(&sql, " OFFSET %s", strconv.FormatUint(query.Offset, 10))
