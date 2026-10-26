@@ -9,6 +9,15 @@ import (
 )
 
 func TestCompilerCommandValidatesTextContains(t *testing.T) {
+	testCompilerCommandValidatesTextPredicate(t, "contains")
+}
+
+func TestCompilerCommandValidatesTextSuffix(t *testing.T) {
+	testCompilerCommandValidatesTextPredicate(t, "ends-with")
+}
+
+func testCompilerCommandValidatesTextPredicate(t *testing.T, kind string) {
+	t.Helper()
 	declarations := `package declaration
 type NoAccess struct{}
 type Member[T any] struct { Namespace string; Tables []Table; Queries []Query }
@@ -48,6 +57,7 @@ var Texts = declaration.Member[declaration.NoAccess]{Namespace: "texts",
 					t.Fatal("source mutation did not apply")
 				}
 			}
+			modified = strings.ReplaceAll(modified, `Kind: "contains"`, `Kind: "`+kind+`"`)
 			response := runAnalyzeSnapshot(t, analyzer.Snapshot{Packages: []analyzer.Package{
 				{ImportPath: "github.com/plystra/data/declaration", RootEligibility: analyzer.RootSupport, Files: []analyzer.SourceFile{{Path: "declaration.go", Content: []byte(declarations)}}},
 				{ImportPath: "example.com/needle/model", RootEligibility: analyzer.RootEligible, Files: []analyzer.SourceFile{{Path: "model.go", Content: []byte(modified)}}},
@@ -56,7 +66,7 @@ var Texts = declaration.Member[declaration.NoAccess]{Namespace: "texts",
 				if response.Status != protocol.StatusSucceeded || !response.Output.Valid || len(response.Output.Roots) != 1 {
 					t.Fatalf("valid needle rejected: %#v", response.Diagnostics)
 				}
-				if response.Output.Roots[0].Model.Queries[0].Predicate.Kind != "contains" {
+				if string(response.Output.Roots[0].Model.Queries[0].Predicate.Kind) != kind {
 					t.Fatal("accepted analysis lost needle intent")
 				}
 				return

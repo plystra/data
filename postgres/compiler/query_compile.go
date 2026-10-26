@@ -740,7 +740,7 @@ func columnSQL(alias, column string) string {
 
 func predicateSQL(predicate declaration.Predicate, base declaration.Ref, aliases map[declaration.Ref]joinedTable, parameters map[string]queryParameter) (string, error) {
 	switch predicate.Kind {
-	case declaration.PredicateStartsWith, declaration.PredicateContains:
+	case declaration.PredicateStartsWith, declaration.PredicateContains, declaration.PredicateEndsWith:
 		left, column, err := resolvePredicateColumn(predicate.Left, base, aliases)
 		if err != nil {
 			return "", err
@@ -754,6 +754,9 @@ func predicateSQL(predicate declaration.Predicate, base declaration.Ref, aliases
 		}
 		if predicate.Kind == declaration.PredicateContains {
 			return "(pg_catalog.strpos(" + columnSQL(left.alias, column.ID) + ", " + value + ") > 0)", nil
+		}
+		if predicate.Kind == declaration.PredicateEndsWith {
+			return "(pg_catalog.right(" + columnSQL(left.alias, column.ID) + ", pg_catalog.length(" + value + ")) = " + value + ")", nil
 		}
 		return "pg_catalog.starts_with(" + columnSQL(left.alias, column.ID) + ", " + value + ")", nil
 	case declaration.PredicateEqual, declaration.PredicateNotEqual,

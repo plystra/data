@@ -66,6 +66,11 @@ func TestCompileQueriesTextContains(t *testing.T) {
 }
 
 func TestTextContainsRejectsInvalidIntent(t *testing.T) {
+	rejectInvalidTextPredicate(t, declaration.PredicateContains)
+}
+
+func rejectInvalidTextPredicate(t *testing.T, kind declaration.PredicateKind) {
+	t.Helper()
 	for _, test := range []struct {
 		name   string
 		change func(*declaration.Query)
@@ -83,18 +88,25 @@ func TestTextContainsRejectsInvalidIntent(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			member := containsMember()
+			member.Model.Queries[0].Predicate.Kind = kind
 			test.change(&member.Model.Queries[0])
 			artifacts, err := compiler.CompileQueries([]compiler.SchemaMember{member})
 			if !errors.Is(err, compiler.ErrQueryCompilation) || len(artifacts) != 0 {
-				t.Fatalf("invalid substring emitted: %#v, %v", artifacts, err)
+				t.Fatalf("invalid %s emitted: %#v, %v", kind, artifacts, err)
 			}
 		})
 	}
 }
 
 func TestTextContainsRejectsCheckAndHaving(t *testing.T) {
+	rejectTextPredicateCheckAndHaving(t, declaration.PredicateContains)
+}
+
+func rejectTextPredicateCheckAndHaving(t *testing.T, kind declaration.PredicateKind) {
+	t.Helper()
 	member := containsMember()
 	predicate := member.Model.Queries[0].Predicate
+	predicate.Kind = kind
 	predicate.Value = declaration.String("/")
 	check := declaration.Member[declaration.NoAccess]{Namespace: member.Model.Namespace, Tables: containsMember().Model.Tables}
 	check.Tables[0].Constraints = []declaration.Constraint{{ID: "needle", Kind: declaration.ConstraintCheck, Check: declaration.Predicate{

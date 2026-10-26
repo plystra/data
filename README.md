@@ -286,6 +286,16 @@ with an empty needle, and does not pass WHERE. Imported and joined columns,
 AND/OR, SELECT pagination, UPDATE/DELETE and atomic plans use the same form;
 CHECK and HAVING reject it. Protocol parsing, attribute mapping, case
 preparation, scope and authority remain application-owned.
+`declaration.PredicateEndsWith` (`ends-with`) uses the same closed text operand
+shape to match a complete suffix, including a whole-value match. PostgreSQL
+emits `(pg_catalog.right(column, pg_catalog.length(suffix)) = suffix)`, reusing
+the same typed parameter placeholder at both occurrences. Length and slicing
+use characters, preserving multibyte text. Matching is case-sensitive without
+Unicode normalization or wildcard interpretation. An empty suffix matches
+every non-null string, including empty text; NULL remains SQL unknown and is
+excluded by WHERE. It composes with AND/OR, imported and joined columns,
+pagination, mutations and atomic plans. CHECK and HAVING reject it. Domain
+adapters own protocol parsing, case preparation, scope and authority.
 Ordinary `Ordering.Column` names a source column, even when a projected output
 has the same name. Without joins, lowering qualifies a shadowed source column
 with its table name so PostgreSQL cannot sort by a different output value.
@@ -1010,6 +1020,21 @@ Unicode without normalization, empty versus NULL text, imported tables, LEFT
 JOIN filters, cursor pages, scoped UPDATE/DELETE counts and atomic-plan rollback
 without partial output. Protocol conformance and domain authority require
 application-owned behavior.
+
+Text-suffix acceptance reuses real authored text-query sources, stages the
+suffix variant, validates framed analysis/emission and builds the provider:
+
+```powershell
+go test ./postgres/compiler -run '^(TestCompileQueriesTextSuffix|TestTextSuffixRejectsInvalidIntent|TestTextSuffixRejectsCheckAndHaving|TestGeneratedTextSuffixBuildsFromSource|TestGeneratedTextSuffixRejectsInvalidSource)$' -count=1
+go test ./cmd/plystra-data-compiler -run '^TestCompilerCommandValidatesTextSuffix$' -count=1
+```
+
+`TestGeneratedTextSuffixPostgres` uses the same integration environment and
+runs its named generated public consumer normally and with race instrumentation.
+It verifies suffix versus interior matches, whole-value and longer-suffix
+cases, literal special characters, multibyte and combining Unicode, case,
+empty versus NULL text, imported LEFT JOIN filters, cursor pages, scoped
+UPDATE/DELETE counts and atomic-plan rollback without partial output.
 
 DISTINCT acceptance stages real sources, validates framed analysis/emission,
 and builds the generated public Resource provider:
