@@ -9,6 +9,9 @@ import (
 type Resource interface {
 	Register(context.Context, Request) (Result, error)
 	Clear(context.Context, Empty) (Empty, error)
+	Literal(context.Context, Empty) (Result, error)
+	LiteralBefore(context.Context, Empty) (Result, error)
+	LiteralAfter(context.Context, Empty) (Result, error)
 }
 
 type Empty struct{}

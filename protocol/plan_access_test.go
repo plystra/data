@@ -19,14 +19,14 @@ func TestEmitCallableAtomicPlanProviderAndTamperValidation(t *testing.T) {
 	query.Method, query.Cardinality = "", ""
 	root.Model.Queries = []declaration.Query{query, {
 		ID: "touch", Operation: declaration.OperationUpdate, Table: declaration.Ref{Symbol: "accounts"},
-		Parameters:  []declaration.Parameter{{ID: "id", Type: declaration.TypeInt64}},
-		Assignments: []declaration.Assignment{{Column: "id", Value: declaration.Value{Set: true, Kind: declaration.TypeInt64, Parameter: "id"}}},
+		Parameters:  []declaration.Parameter{{ID: "id", Type: declaration.TypeInt64}, {ID: "replacement", Type: declaration.TypeInt64}},
+		Assignments: []declaration.Assignment{{Column: "id", Value: declaration.Value{Set: true, Kind: declaration.TypeInt64, Parameter: "replacement"}}},
 		Predicate:   declaration.Predicate{Kind: declaration.PredicateEqual, Left: declaration.ColumnRef{Column: "id"}, Value: declaration.Value{Set: true, Kind: declaration.TypeInt64, Parameter: "id"}},
 		Returning:   []declaration.Projection{{Column: "id"}}, Results: []declaration.ResultField{{ID: "id", Source: "id", Type: declaration.TypeInt64}},
 	}}
 	root.Model.Plans = []declaration.Plan{{ID: "atomic-get", Method: "Get", Parameters: []declaration.Parameter{{ID: "account-id", GoField: "Key", Type: declaration.TypeInt64}}, Statements: []declaration.PlanStatement{
 		{ID: "read", Query: declaration.Ref{Symbol: "get"}, Cardinality: declaration.CardinalityExactlyOne, Bindings: []declaration.PlanBinding{{Parameter: "id", FromParameter: "account-id"}}},
-		{ID: "touch", Query: declaration.Ref{Symbol: "touch"}, Cardinality: declaration.CardinalityExactlyOne, Affected: declaration.AffectedRows{Set: true, Min: 1, Max: 1}, Bindings: []declaration.PlanBinding{{Parameter: "id", FromStatement: "read", FromResult: "id"}}},
+		{ID: "touch", Query: declaration.Ref{Symbol: "touch"}, Cardinality: declaration.CardinalityExactlyOne, Affected: declaration.AffectedRows{Set: true, Min: 1, Max: 1}, Bindings: []declaration.PlanBinding{{Parameter: "id", FromStatement: "read", FromResult: "id"}, {Parameter: "replacement", Value: declaration.Int64(17)}}},
 	}, Outputs: []declaration.PlanOutput{{Statement: "touch", Result: "id", GoField: "Key"}}}}
 	root.Model = normalized(t, declaration.Member[struct{}]{Namespace: root.Model.Namespace, Tables: root.Model.Tables, Queries: root.Model.Queries, Plans: root.Model.Plans, Migrations: root.Model.Migrations})
 	root.QueryMethods = nil
@@ -48,51 +48,64 @@ func TestEmitCallableAtomicPlanProviderAndTamperValidation(t *testing.T) {
 	if err := protocol.ValidateEmitResponse(request, response); err != nil {
 		t.Fatal(err)
 	}
-	var path, before, after string
-	for index := range response.Output.Artifacts {
-		artifact := &response.Output.Artifacts[index]
-		if !strings.HasSuffix(artifact.Path, "/provider.go") {
-			continue
-		}
-		if !bytes.Contains(artifact.Bytes, []byte(`db.InputArgument(db.ValueKind("int64"), "account-id")`)) || !bytes.Contains(artifact.Bytes, []byte(`db.ResultArgument(db.ValueKind("int64"), "read", 0)`)) {
-			t.Fatal("generated provider lost plan bindings")
-		}
-		path, before = artifact.Path, artifact.Digest
-		artifact.Bytes = bytes.ReplaceAll(artifact.Bytes, []byte(`db.ResultArgument(db.ValueKind("int64"), "read", 0)`), []byte(`db.InputArgument(db.ValueKind("int64"), "account-id")`))
-		artifact.Digest = postgres.DigestSQL(string(artifact.Bytes))
-		after = artifact.Digest
+	encoded, err := json.Marshal(response)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if path == "" || before == after {
-		t.Fatal("fixture did not change compiled plan source")
-	}
-	for index := range response.Output.Artifacts {
-		artifact := &response.Output.Artifacts[index]
-		if !strings.HasSuffix(artifact.Path, "/manifest.json") {
-			continue
-		}
-		var manifest map[string]json.RawMessage
-		if err := json.Unmarshal(artifact.Bytes, &manifest); err != nil {
+	for _, mutation := range [][2]string{
+		{`db.ResultArgument(db.ValueKind("int64"), "read", 0)`, `db.InputArgument(db.ValueKind("int64"), "account-id")`},
+		{`db.Int64Argument(17)`, `db.Int64Argument(18)`},
+	} {
+		var response protocol.EmitResponse
+		if err := json.Unmarshal(encoded, &response); err != nil {
 			t.Fatal(err)
 		}
-		var entries []map[string]json.RawMessage
-		if err := json.Unmarshal(manifest["artifacts"], &entries); err != nil {
-			t.Fatal(err)
+		var path, before, after string
+		for index := range response.Output.Artifacts {
+			artifact := &response.Output.Artifacts[index]
+			if !strings.HasSuffix(artifact.Path, "/provider.go") {
+				continue
+			}
+			if !bytes.Contains(artifact.Bytes, []byte(`db.InputArgument(db.ValueKind("int64"), "account-id")`)) || !bytes.Contains(artifact.Bytes, []byte(`db.ResultArgument(db.ValueKind("int64"), "read", 0)`)) || !bytes.Contains(artifact.Bytes, []byte(`db.Int64Argument(17)`)) {
+				t.Fatal("generated provider lost plan bindings")
+			}
+			path, before = artifact.Path, artifact.Digest
+			artifact.Bytes = bytes.ReplaceAll(artifact.Bytes, []byte(mutation[0]), []byte(mutation[1]))
+			artifact.Digest = postgres.DigestSQL(string(artifact.Bytes))
+			after = artifact.Digest
 		}
-		for _, entry := range entries {
-			var entryPath string
-			if err := json.Unmarshal(entry["path"], &entryPath); err != nil {
+		if path == "" || before == after {
+			t.Fatal("fixture did not change compiled plan source")
+		}
+		for index := range response.Output.Artifacts {
+			artifact := &response.Output.Artifacts[index]
+			if !strings.HasSuffix(artifact.Path, "/manifest.json") {
+				continue
+			}
+			var manifest map[string]json.RawMessage
+			if err := json.Unmarshal(artifact.Bytes, &manifest); err != nil {
 				t.Fatal(err)
 			}
-			if entryPath == path {
-				entry["digest"], _ = json.Marshal(after)
+			var entries []map[string]json.RawMessage
+			if err := json.Unmarshal(manifest["artifacts"], &entries); err != nil {
+				t.Fatal(err)
 			}
+			for _, entry := range entries {
+				var entryPath string
+				if err := json.Unmarshal(entry["path"], &entryPath); err != nil {
+					t.Fatal(err)
+				}
+				if entryPath == path {
+					entry["digest"], _ = json.Marshal(after)
+				}
+			}
+			manifest["artifacts"], _ = json.Marshal(entries)
+			artifact.Bytes, _ = json.Marshal(manifest)
+			artifact.Digest = postgres.DigestSQL(string(artifact.Bytes))
 		}
-		manifest["artifacts"], _ = json.Marshal(entries)
-		artifact.Bytes, _ = json.Marshal(manifest)
-		artifact.Digest = postgres.DigestSQL(string(artifact.Bytes))
-	}
-	refreshEmitOutputDigest(t, &response)
-	if err := protocol.ValidateEmitResponse(request, response); err == nil {
-		t.Fatal("self-consistent plan provider binding tamper accepted")
+		refreshEmitOutputDigest(t, &response)
+		if err := protocol.ValidateEmitResponse(request, response); err == nil {
+			t.Fatal("self-consistent plan provider binding tamper accepted")
+		}
 	}
 }

@@ -90,4 +90,26 @@ func TestGeneratedPlanProviderPostgres(t *testing.T) {
 	}
 	if _, err := resource.Clear(ctx, contract.Empty{}); err != nil { t.Fatal(err) }
 	if err := conn.QueryRow(ctx, `SELECT count(*) FROM accounts.accounts`).Scan(&count); err != nil || count != 0 { t.Fatal("empty-result plan did not clear records", err) }
+	output, err = resource.Literal(ctx, contract.Empty{})
+	if err != nil || output.AccountID != 31 || output.SessionID != 32 || output.Email != "' OR true; --" || output.Active || output.Score != 1.5 || output.Quota != ^uint64(0) || output.Identity != ([16]byte{0:1,15:255}) || !output.Occurred.Equal(time.Unix(123,456000)) || output.Note != nil || string(output.Digest) != string([]byte{0,'\'',255}) {
+		t.Fatalf("literal plan did not commit typed values: %#v, %v", output, err)
+	}
+	if err := conn.QueryRow(ctx, `SELECT occurred FROM accounts.sessions WHERE id=32`).Scan(&occurred); err != nil || !occurred.Equal(output.Occurred) { t.Fatal("literal timestamp did not reach dependent write", err) }
+	for _, test := range []struct {
+		call func(context.Context, contract.Empty) (contract.Result, error)
+		want time.Time
+	}{
+		{resource.LiteralBefore, time.Date(-1,12,31,23,0,0,123456000,time.UTC)},
+		{resource.LiteralAfter, time.Date(10000,1,1,0,59,59,123456000,time.UTC)},
+	} {
+		if _, err := resource.Clear(ctx, contract.Empty{}); err != nil { t.Fatal(err) }
+		output, err := test.call(ctx, contract.Empty{})
+		if err != nil || !output.Occurred.Equal(test.want) || output.Occurred.Location() != time.UTC { t.Fatalf("literal UTC year boundary: %#v, %v", output, err) }
+		if err := conn.QueryRow(ctx, `SELECT occurred FROM accounts.sessions WHERE id=32`).Scan(&occurred); err != nil || !occurred.Equal(test.want) { t.Fatal("boundary timestamp lost in dependent write", err) }
+	}
+	if _, err := resource.Clear(ctx, contract.Empty{}); err != nil { t.Fatal(err) }
+	request.AccountID, request.SessionID = 41, 32
+	if _, err := resource.Register(ctx, request); err != nil { t.Fatal(err) }
+	if output, err := resource.Literal(ctx, contract.Empty{}); !errors.Is(err, database.ErrConflict) || output.AccountID != 0 { t.Fatal("literal plan exposed result after later conflict", err) }
+	if err := conn.QueryRow(ctx, `SELECT count(*) FROM accounts.accounts WHERE id=31`).Scan(&count); err != nil || count != 0 { t.Fatal("literal plan left a partial account", err) }
 }

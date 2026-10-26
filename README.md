@@ -65,6 +65,13 @@ and Go monotonic clock reading are not stored. Zero `time.Time` remains a
 finite present value distinct from SQL NULL. Queries and atomic-plan inputs,
 outputs, and earlier-result bindings share this codec. Infinite PostgreSQL
 timestamps fail decoding and roll back without publishing partial results.
+Runtime `database.Argument` and `database.Value` JSON encode a nonzero
+`Timestamp` as `{"seconds": -1, "nanoseconds": 123456000}`, using signed Unix
+seconds and nanoseconds in `[0, 999999999]`. Both integer fields are required;
+unknown fields and malformed components fail decoding. Decoding returns UTC.
+Zero time omits the payload while `Kind: "timestamp"` preserves its presence.
+This representation also preserves valid authored instants whose UTC year is
+outside 0000-9999 across plan digests, artifacts and compiler protocol frames.
 Nullable UUID results use `*[16]byte`; PostgreSQL's
 native `UUID` type preserves all 16 bytes, including the all-zero UUID as a
 present value distinct from SQL NULL. Generated query and atomic-plan
@@ -100,12 +107,20 @@ DELETE query references. `Plan.Parameters []Parameter` declares typed inputs;
 each callable plan parameter maps to a unique exported request `GoField`.
 Every query parameter must be used by its query and bound exactly once through
 `PlanStatement.Bindings []PlanBinding`. A binding names its target `Parameter`
-and supplies either `FromParameter`, or both `FromStatement` and `FromResult`.
+and supplies exactly one source: `FromParameter`, a closed literal `Value`, or
+both `FromStatement` and `FromResult`. For example,
+`PlanBinding{Parameter: "status", Value: Value{Kind: TypeString, Set: true, String: "active"}}`
+binds a statement constant while reusing the declared parameterized query.
+Literals support all eight scalars above, including zero and empty values;
+`Set: true` distinguishes a present literal from an absent source. NULL,
+parameter references inside `Value`, ignored payloads and mixed sources are
+rejected. Bytes use hexadecimal text, floats must be finite, and strings must
+be valid UTF-8 without NUL, matching the closed CHECK literal subset.
 All plan parameters must be used, and source and target scalar types must
 match exactly. A result binding must name a non-null result from a strictly
 earlier `exactly_one` statement. Missing, duplicate, mixed, forward, self,
-nullable, and type-mismatched bindings fail normalization. Literal values stay
-in query `Value` declarations; imported plan query references are unsupported.
+nullable, and type-mismatched bindings fail normalization. Query-embedded
+`Value` literals remain supported; imported plan query references are unsupported.
 Normalization sorts plan parameters and bindings while preserving statement
 and output order; the logical digest binds the complete parameter/binding model.
 
@@ -292,8 +307,8 @@ remain incomplete. The backend re-reads current history under its apply lock.
 `postgres/compiler.CompilePlans` lowers ordered local SELECT and mutation
 queries into `PlanArtifact` values. Each artifact includes the normalized plan
 `Definition` and an unbound runtime `Plan`. Query parameters follow normalized
-PostgreSQL placeholder order; bindings become named input references or typed
-references to an earlier result's projected column, including `RETURNING`
+PostgreSQL placeholder order; bindings become typed literal arguments, named
+input references or typed references to an earlier result's projected column, including `RETURNING`
 aliases. Mutations preserve their affected-row intervals independently of row
 cardinality. SELECT and RETURNING results retain width, scalar kind and
 nullability for validation inside the transaction. The eight access scalars are
@@ -301,7 +316,10 @@ supported; imported query references and other scalar codecs are rejected.
 The artifact digest binds the complete normalized declaration and runtime
 template, including request fields, output mappings, bindings and assertions.
 Compilation validates templates with temporary typed probes but returns no
-invented input values. Callers must bind every request input before execution.
+invented input values. Callers must bind every declared request input before execution.
+Literal bindings remain driver parameters; they are never interpolated into
+query SQL. Generated methods construct the same typed arguments directly in
+Go, including fresh byte slices and the existing UTC microsecond timestamp codec.
 Generated plan methods bind these templates through authored access contracts.
 Data-owned first installation is described below; artifact updates remain incomplete.
 

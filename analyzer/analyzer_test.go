@@ -1457,7 +1457,7 @@ type OrderingDirection string
 type Ordering struct { Table Ref; Column string; Direction OrderingDirection }
 type Plan struct { ID string; Method string; Parameters []Parameter; Statements []PlanStatement; Outputs []PlanOutput }
 type PlanStatement struct { ID string; Query Ref; Cardinality Cardinality; Affected AffectedRows; Bindings []PlanBinding }
-type PlanBinding struct { Parameter string; FromParameter string; FromStatement string; FromResult string }
+type PlanBinding struct { Parameter string; FromParameter string; FromStatement string; FromResult string; Value Value }
 type PlanOutput struct { Statement string; Result string; GoField string }
 type Cardinality string
 type AffectedRows struct { Set bool; Min uint64; Max uint64; Unbounded bool }

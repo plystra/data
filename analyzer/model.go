@@ -1106,6 +1106,12 @@ func (d modelDecoder) planBindings(value ast.Expr) ([]declaration.PlanBinding, e
 				}
 			}
 		}
+		if expression, ok := fields["Value"]; ok {
+			result[index].Value, err = d.value(expression)
+			if err != nil {
+				return nil, err
+			}
+		}
 	}
 	return result, nil
 }

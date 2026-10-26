@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"fmt"
+	"math"
 	"strings"
 
 	"github.com/plystra/data/analyzer"
@@ -20,7 +21,9 @@ func emitPlanMethod(source *strings.Builder, method analyzer.PlanMethod, artifac
 			} else if argument.FromResult != nil {
 				fmt.Fprintf(source, "db.ResultArgument(db.ValueKind(%q), %q, %d),", argument.Kind, argument.FromResult.Statement, argument.FromResult.Column)
 			} else {
-				return fmt.Errorf("unsupported compiled plan argument")
+				if err := emitPlanLiteral(source, argument, packages); err != nil {
+					return err
+				}
 			}
 		}
 		source.WriteString("}, ResultColumns: []db.ResultColumn{")
@@ -70,6 +73,30 @@ func emitPlanMethod(source *strings.Builder, method analyzer.PlanMethod, artifac
 		}
 	}
 	source.WriteString("return output, nil\n}\n")
+	return nil
+}
+
+func emitPlanLiteral(source *strings.Builder, argument database.Argument, packages map[string]string) error {
+	switch argument.Kind {
+	case database.ValueBool:
+		fmt.Fprintf(source, "db.BoolArgument(%t),", argument.Bool)
+	case database.ValueBytes:
+		fmt.Fprintf(source, "db.BytesArgument([]byte(%q)),", string(argument.Bytes))
+	case database.ValueFloat64:
+		fmt.Fprintf(source, "db.Float64Argument(%s.Float64frombits(%d)),", packages["math"], math.Float64bits(argument.Float64))
+	case database.ValueInt64:
+		fmt.Fprintf(source, "db.Int64Argument(%d),", argument.Int64)
+	case database.ValueUint64:
+		fmt.Fprintf(source, "db.Uint64Argument(%d),", argument.Uint64)
+	case database.ValueString:
+		fmt.Fprintf(source, "db.StringArgument(%q),", argument.String)
+	case database.ValueUUID:
+		fmt.Fprintf(source, "db.UUIDArgument(%#v),", argument.UUID)
+	case database.ValueTimestamp:
+		fmt.Fprintf(source, "db.TimestampArgument(%s.Unix(%d, %d)),", packages["time"], argument.Timestamp.Unix(), argument.Timestamp.Nanosecond())
+	default:
+		return fmt.Errorf("unsupported compiled plan literal %q", argument.Kind)
+	}
 	return nil
 }
 

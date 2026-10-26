@@ -204,6 +204,23 @@ func compileAccessProvider(member SchemaMember, root analyzer.Root, byPath map[s
 	for _, method := range root.PlanMethods {
 		packages[method.RequestPackage] = ""
 		packages[method.ResultPackage] = ""
+		for _, plan := range member.Model.Plans {
+			if plan.Method != method.Name {
+				continue
+			}
+			for _, statement := range plan.Statements {
+				for _, binding := range statement.Bindings {
+					if binding.Value.Set {
+						switch binding.Value.Kind {
+						case declaration.TypeFloat64:
+							packages["math"] = ""
+						case declaration.TypeTimestamp:
+							packages["time"] = ""
+						}
+					}
+				}
+			}
+		}
 	}
 	paths := make([]string, 0, len(packages))
 	for path := range packages {

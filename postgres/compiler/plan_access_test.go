@@ -20,7 +20,7 @@ func TestCompilePlanAccessProvidersPublicContract(t *testing.T) {
 		if race {
 			args = append(args, "-race")
 		}
-		args = append(args, "./providers/accounts.user/v1", "-run", "^TestGeneratedPlanProviderContract$", "-count=1", "-timeout=60s")
+		args = append(args, "./providers/accounts.user/v1", "-run", "^(TestGeneratedPlanProviderContract|TestGeneratedLiteralPlanProviderContract)$", "-count=1", "-timeout=60s")
 		runAccessFixture(t, directory, args...)
 	}
 }
@@ -84,6 +84,45 @@ func planAccessFixture(t *testing.T) (postgres.SchemaMember, analyzer.Root) {
 	member.Model.Queries[1].Returning = append(member.Model.Queries[1].Returning, declaration.Projection{Column: "digest"})
 	member.Model.Queries[1].Results = append(member.Model.Queries[1].Results, declaration.ResultField{ID: "digest", Source: "digest", Type: declaration.TypeBytes})
 	member.Model.Plans[0].Outputs = append(member.Model.Plans[0].Outputs, declaration.PlanOutput{Statement: "account", Result: "note", GoField: "Note"}, declaration.PlanOutput{Statement: "session", Result: "digest", GoField: "Digest"}, declaration.PlanOutput{Statement: "account", Result: "email", GoField: "Email"})
+	literals := map[string]declaration.Value{
+		"account-id": declaration.Int64(31), "session-id": declaration.Int64(32),
+		"email": declaration.String("' OR true; --"), "digest": declaration.Bytes("0027ff"),
+		"active": declaration.Bool(false), "score": declaration.Float64(1.5), "quota": declaration.Uint64(^uint64(0)),
+		"identity": declaration.UUID("01000000-0000-0000-0000-0000000000FF"),
+		"occurred": declaration.Timestamp("1970-01-01T09:02:03.000456789+09:00"),
+	}
+	literal := member.Model.Plans[0]
+	literal.ID, literal.Method, literal.Parameters = "literal", "Literal", nil
+	literal.Statements = append([]declaration.PlanStatement(nil), literal.Statements...)
+	for i := range literal.Statements {
+		literal.Statements[i].Bindings = append([]declaration.PlanBinding(nil), literal.Statements[i].Bindings...)
+		for j := range literal.Statements[i].Bindings {
+			binding := &literal.Statements[i].Bindings[j]
+			if binding.FromParameter != "" {
+				value, ok := literals[binding.FromParameter]
+				if !ok {
+					t.Fatalf("missing literal for %s", binding.FromParameter)
+				}
+				binding.FromParameter, binding.Value = "", value
+			}
+		}
+	}
+	member.Model.Plans = append(member.Model.Plans, literal)
+	for _, boundary := range []struct{ id, method, text string }{
+		{"literal-before", "LiteralBefore", "0000-01-01T00:00:00.123456789+01:00"},
+		{"literal-after", "LiteralAfter", "9999-12-31T23:59:59.123456789-01:00"},
+	} {
+		plan := literal
+		plan.ID, plan.Method = boundary.id, boundary.method
+		plan.Statements = append([]declaration.PlanStatement(nil), literal.Statements...)
+		plan.Statements[0].Bindings = append([]declaration.PlanBinding(nil), literal.Statements[0].Bindings...)
+		for i := range plan.Statements[0].Bindings {
+			if plan.Statements[0].Bindings[i].Parameter == "occurred" {
+				plan.Statements[0].Bindings[i].Value = declaration.Timestamp(boundary.text)
+			}
+		}
+		member.Model.Plans = append(member.Model.Plans, plan)
+	}
 	positiveID := declaration.Predicate{Kind: declaration.PredicateGreater, Left: declaration.ColumnRef{Column: "id"}, Value: declaration.Int64(0)}
 	member.Model.Queries = append(member.Model.Queries, declaration.Query{ID: "clear-sessions", Operation: declaration.OperationDelete, Table: declaration.Ref{Symbol: "sessions"}, Predicate: positiveID}, declaration.Query{ID: "clear-accounts", Operation: declaration.OperationDelete, Table: declaration.Ref{Symbol: "accounts"}, Predicate: positiveID})
 	member.Model.Plans = append(member.Model.Plans, declaration.Plan{ID: "clear", Method: "Clear", Statements: []declaration.PlanStatement{
@@ -101,6 +140,9 @@ func planAccessFixture(t *testing.T) (postgres.SchemaMember, analyzer.Root) {
 	root := analyzer.Root{MemberID: member.MemberID, Model: model, AccessID: "accounts.access/v1", AccessPackage: "example.com/planfixture/contract", AccessType: "Resource", PlanMethods: []analyzer.PlanMethod{
 		{Name: "Register", RequestPackage: "example.com/planfixture/contract", RequestType: "Request", ResultPackage: "example.com/planfixture/contract", ResultType: "Result"},
 		{Name: "Clear", RequestPackage: "example.com/planfixture/contract", RequestType: "Empty", ResultPackage: "example.com/planfixture/contract", ResultType: "Empty"},
+		{Name: "Literal", RequestPackage: "example.com/planfixture/contract", RequestType: "Empty", ResultPackage: "example.com/planfixture/contract", ResultType: "Result"},
+		{Name: "LiteralBefore", RequestPackage: "example.com/planfixture/contract", RequestType: "Empty", ResultPackage: "example.com/planfixture/contract", ResultType: "Result"},
+		{Name: "LiteralAfter", RequestPackage: "example.com/planfixture/contract", RequestType: "Empty", ResultPackage: "example.com/planfixture/contract", ResultType: "Result"},
 	}}
 	return member, root
 }

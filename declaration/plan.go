@@ -129,6 +129,15 @@ func validatePlanBindings(statement PlanStatement, query Query, parameters map[s
 			return fmt.Errorf("%w: plan binding parameter %q", ErrDuplicate, binding.Parameter)
 		}
 		bound[binding.Parameter] = struct{}{}
+		if binding.Value != (Value{}) {
+			if binding.FromParameter != "" || binding.FromStatement != "" || binding.FromResult != "" {
+				return fmt.Errorf("%w: mixed plan binding sources", ErrInvalidSchema)
+			}
+			if err := validateClosedLiteral(binding.Value, kind); err != nil {
+				return fmt.Errorf("plan binding %q: %w", binding.Parameter, err)
+			}
+			continue
+		}
 		if binding.FromParameter != "" {
 			if binding.FromStatement != "" || binding.FromResult != "" {
 				return fmt.Errorf("%w: mixed plan binding sources", ErrInvalidSchema)

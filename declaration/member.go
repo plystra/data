@@ -350,14 +350,15 @@ type PlanStatement struct {
 	Bindings    []PlanBinding `json:"bindings,omitempty"`
 }
 
-// PlanBinding supplies one query parameter from a plan parameter or one named
-// non-null result of a strictly earlier exactly-one statement. The two source
-// forms are mutually exclusive; result references require both source fields.
+// PlanBinding supplies one query parameter from a plan parameter, a closed
+// literal Value, or a non-null result of a strictly earlier exactly-one
+// statement. Sources are exclusive; result references require both fields.
 type PlanBinding struct {
 	Parameter     string `json:"parameter"`
 	FromParameter string `json:"from_parameter,omitempty"`
 	FromStatement string `json:"from_statement,omitempty"`
 	FromResult    string `json:"from_result,omitempty"`
+	Value         Value  `json:"value,omitzero"`
 }
 
 type Cardinality string
@@ -835,43 +836,8 @@ func validateCheck(table Table, predicate Predicate) error {
 			}
 			return nil
 		}
-		value := item.Value
-		if value.Parameter != "" || value.Kind != left.Type || !value.Set {
-			return fmt.Errorf("%w: CHECK requires a matching closed literal", ErrInvalidSchema)
-		}
-		closed := Value{Kind: value.Kind, Set: true}
-		switch value.Kind {
-		case TypeBool:
-			closed.Bool = value.Bool
-		case TypeBytes:
-			if _, err := hex.DecodeString(value.Bytes); err != nil {
-				return fmt.Errorf("%w: CHECK bytes literal", ErrInvalidSchema)
-			}
-			closed.Bytes = value.Bytes
-		case TypeFloat64:
-			if math.IsNaN(value.Float64) || math.IsInf(value.Float64, 0) {
-				return fmt.Errorf("%w: CHECK finite literal", ErrInvalidSchema)
-			}
-			closed.Float64 = value.Float64
-		case TypeInt64:
-			closed.Int64 = value.Int64
-		case TypeUint64:
-			closed.Uint64 = value.Uint64
-		case TypeString:
-			if strings.ContainsRune(value.String, 0) {
-				return fmt.Errorf("%w: CHECK text literal", ErrInvalidSchema)
-			}
-			closed.String = value.String
-		case TypeUUID, TypeTimestamp:
-			if err := validateValue(value); err != nil {
-				return err
-			}
-			closed.String = value.String
-		default:
-			return fmt.Errorf("%w: CHECK literal type", ErrUnsupported)
-		}
-		if value != closed {
-			return fmt.Errorf("%w: CHECK literal has ignored fields", ErrInvalidSchema)
+		if err := validateClosedLiteral(item.Value, left.Type); err != nil {
+			return fmt.Errorf("CHECK literal: %w", err)
 		}
 		return nil
 	}
@@ -1467,6 +1433,47 @@ func sameColumnRef(left, right ColumnRef, base Ref) bool {
 
 func predicateColumnSet(ref ColumnRef) bool {
 	return ref.Table.Member != "" || ref.Table.Symbol != "" || ref.Column != ""
+}
+
+func validateClosedLiteral(value Value, kind ScalarType) error {
+	if !value.Set || value.Parameter != "" || value.Kind != kind {
+		return fmt.Errorf("%w: requires a matching closed literal", ErrInvalidSchema)
+	}
+	if err := validateValue(value); err != nil {
+		return err
+	}
+	closed := Value{Kind: kind, Set: true}
+	switch kind {
+	case TypeBool:
+		closed.Bool = value.Bool
+	case TypeBytes:
+		if _, err := hex.DecodeString(value.Bytes); err != nil {
+			return fmt.Errorf("%w: bytes literal is not hexadecimal", ErrInvalidSchema)
+		}
+		closed.Bytes = value.Bytes
+	case TypeFloat64:
+		if math.IsNaN(value.Float64) || math.IsInf(value.Float64, 0) {
+			return fmt.Errorf("%w: literal must be finite", ErrInvalidSchema)
+		}
+		closed.Float64 = value.Float64
+	case TypeInt64:
+		closed.Int64 = value.Int64
+	case TypeUint64:
+		closed.Uint64 = value.Uint64
+	case TypeString:
+		if strings.ContainsRune(value.String, 0) {
+			return fmt.Errorf("%w: text literal contains NUL", ErrInvalidSchema)
+		}
+		closed.String = value.String
+	case TypeUUID, TypeTimestamp:
+		closed.String = value.String
+	default:
+		return fmt.Errorf("%w: literal type %q", ErrUnsupported, kind)
+	}
+	if value != closed {
+		return fmt.Errorf("%w: literal has ignored fields", ErrInvalidSchema)
+	}
+	return nil
 }
 
 func validateValue(value Value) error {

@@ -107,3 +107,32 @@ func TestGeneratedPlanProviderContract(t *testing.T) {
 	var absent *access.Provider
 	if _, err := absent.Register(ctx, request); !errors.Is(err, database.ErrUnavailable) { t.Fatal("nil provider accepted") }
 }
+
+func TestGeneratedLiteralPlanProviderContract(t *testing.T) {
+	backend := &recorder{result: validResult()}
+	provider, err := access.New(backend)
+	if err != nil { t.Fatal(err) }
+	if _, err := provider.Literal(context.Background(), contract.Empty{}); err != nil { t.Fatal(err) }
+	if backend.calls != 1 || len(backend.plan.Inputs) != 0 || backend.plan.Validate() != nil { t.Fatal("literal plan gained request inputs or split execution") }
+	want := [][]database.Argument{
+		{database.BoolArgument(false), database.StringArgument("' OR true; --"), database.Int64Argument(31), database.UUIDArgument([16]byte{0:1,15:255}), database.TimestampArgument(time.Unix(123,456000)), database.Uint64Argument(^uint64(0)), database.Float64Argument(1.5)},
+		{database.BytesArgument([]byte{0,'\'',255}), database.Int64Argument(32), database.ResultArgument(database.ValueUUID,"account",5), database.ResultArgument(database.ValueTimestamp,"account",6), database.ResultArgument(database.ValueInt64,"account",1), database.ResultArgument(database.ValueUint64,"account",4)},
+		{database.ResultArgument(database.ValueInt64,"account",1)},
+	}
+	for i, statement := range backend.plan.Statements {
+		if !reflect.DeepEqual(statement.Args, want[i]) { t.Fatalf("literal arguments changed: %#v", statement.Args) }
+		if strings.Contains(statement.SQL, "' OR true; --") { t.Fatal("literal binding interpolated into query SQL") }
+	}
+	backend.plan.Statements[1].Args[0].Bytes[0] = 99
+	if _, err := provider.Literal(context.Background(), contract.Empty{}); err != nil || backend.plan.Statements[1].Args[0].Bytes[0] != 0 { t.Fatal("literal bytes were reused across calls", err) }
+	for _, test := range []struct {
+		call func(context.Context, contract.Empty) (contract.Result, error)
+		want time.Time
+	}{
+		{provider.LiteralBefore, time.Date(-1,12,31,23,0,0,123456000,time.UTC)},
+		{provider.LiteralAfter, time.Date(10000,1,1,0,59,59,123456000,time.UTC)},
+	} {
+		if _, err := test.call(context.Background(), contract.Empty{}); err != nil { t.Fatal(err) }
+		if value := backend.plan.Statements[0].Args[4]; value.Kind != database.ValueTimestamp || !value.Timestamp.Equal(test.want) { t.Fatal("generated literal lost UTC year boundary", value) }
+	}
+}

@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
+	"time"
 
 	"github.com/plystra/data/database"
 	"github.com/plystra/data/declaration"
@@ -147,6 +149,14 @@ func planArguments(query declaration.Query, bindings []declaration.PlanBinding, 
 			arguments[index] = database.InputArgument(kind, binding.FromParameter)
 			continue
 		}
+		if binding.Value.Set {
+			argument, err := planLiteralArgument(binding.Value)
+			if err != nil {
+				return nil, err
+			}
+			arguments[index] = argument
+			continue
+		}
 		source, ok := previous[binding.FromStatement]
 		if !ok {
 			return nil, fmt.Errorf("result statement %s is not earlier", binding.FromStatement)
@@ -158,6 +168,41 @@ func planArguments(query declaration.Query, bindings []declaration.PlanBinding, 
 		arguments[index] = database.ResultArgument(kind, binding.FromStatement, uint32(column))
 	}
 	return arguments, nil
+}
+
+func planLiteralArgument(value declaration.Value) (database.Argument, error) {
+	switch value.Kind {
+	case declaration.TypeBool:
+		return database.BoolArgument(value.Bool), nil
+	case declaration.TypeBytes:
+		decoded, err := hex.DecodeString(value.Bytes)
+		if err != nil {
+			return database.Argument{}, err
+		}
+		return database.BytesArgument(decoded), nil
+	case declaration.TypeFloat64:
+		return database.Float64Argument(value.Float64), nil
+	case declaration.TypeInt64:
+		return database.Int64Argument(value.Int64), nil
+	case declaration.TypeUint64:
+		return database.Uint64Argument(value.Uint64), nil
+	case declaration.TypeString:
+		return database.StringArgument(value.String), nil
+	case declaration.TypeUUID:
+		decoded, err := hex.DecodeString(strings.ReplaceAll(value.String, "-", ""))
+		if err != nil || len(decoded) != 16 {
+			return database.Argument{}, fmt.Errorf("invalid UUID literal")
+		}
+		return database.UUIDArgument([16]byte(decoded)), nil
+	case declaration.TypeTimestamp:
+		instant, err := time.Parse(time.RFC3339Nano, value.String)
+		if err != nil {
+			return database.Argument{}, err
+		}
+		return database.TimestampArgument(instant), nil
+	default:
+		return database.Argument{}, fmt.Errorf("unsupported plan literal type %q", value.Kind)
+	}
 }
 
 func planResultColumn(query declaration.Query, id string) (int, error) {
