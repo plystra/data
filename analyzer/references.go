@@ -278,20 +278,22 @@ func (a *analysis) validateJoinReferences(root Root, query declaration.Query, ba
 		if !ok {
 			continue
 		}
-		leftTable, ok := introduced[join.On.Left.Table]
-		if !ok {
-			continue // A prior unresolved join was already reported.
-		}
-		left, leftOK := columnByID(leftTable, join.On.Left.Column)
-		right, rightOK := columnByID(target, join.On.Right.Column)
-		if !leftOK {
-			a.validateColumn(root, leftTable, join.On.Left.Column)
-		}
-		if !rightOK {
-			a.validateColumn(root, target, join.On.Right.Column)
-		}
-		if leftOK && rightOK && left.Type != right.Type {
-			a.referenceDiagnostic(root, CodeTypeCheck, "Data join columns have different scalar types", "Compare columns with the same scalar type.", join.On.Right.Column)
+		for _, condition := range append([]declaration.JoinCondition{join.On}, join.And...) {
+			leftTable, ok := introduced[condition.Left.Table]
+			if !ok {
+				continue // A prior unresolved join was already reported.
+			}
+			left, leftOK := columnByID(leftTable, condition.Left.Column)
+			right, rightOK := columnByID(target, condition.Right.Column)
+			if !leftOK {
+				a.validateColumn(root, leftTable, condition.Left.Column)
+			}
+			if !rightOK {
+				a.validateColumn(root, target, condition.Right.Column)
+			}
+			if leftOK && rightOK && left.Type != right.Type {
+				a.referenceDiagnostic(root, CodeTypeCheck, "Data join columns have different scalar types", "Compare columns with the same scalar type.", condition.Right.Column)
+			}
 		}
 		introduced[join.Table] = target
 	}

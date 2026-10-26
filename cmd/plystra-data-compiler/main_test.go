@@ -461,7 +461,7 @@ type OperationKind string
 type JoinKind string
 type ColumnRef struct { Table Ref; Column string }
 type JoinCondition struct { Left ColumnRef; Right ColumnRef }
-type Join struct { Kind JoinKind; Table Ref; On JoinCondition }
+type Join struct { Kind JoinKind; Table Ref; On JoinCondition; And []JoinCondition }
 type Query struct { ID string; Operation OperationKind; Table Ref; Joins []Join; Projection []Projection; Results []ResultField }
 type Projection struct { Table Ref; Column string; Alias string }
 type ResultField struct { ID string; Source string; Type ScalarType; Nullable bool }
@@ -534,7 +534,7 @@ type Column struct { ID string; Type ScalarType }
 type ColumnRef struct { Table Ref; Column string }
 type JoinKind string
 type JoinCondition struct { Left ColumnRef; Right ColumnRef }
-type Join struct { Kind JoinKind; Table Ref; On JoinCondition }
+type Join struct { Kind JoinKind; Table Ref; On JoinCondition; And []JoinCondition }
 type Projection struct { Table Ref; Column string; Alias string; Aggregate AggregateKind }
 type Value struct { Kind ScalarType; Set bool; Parameter string; Int64 int64; String string }
 type Parameter struct { ID string; Type ScalarType }

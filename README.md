@@ -296,10 +296,20 @@ acceptance; joined queries project only the base table's columns and can order
 only by those columns. False is omitted from model JSON and query metadata;
 existing queries retain their SQL and digest form.
 `SELECT` queries can declare ordered `INNER` and `LEFT` equality joins through
-`Query.Joins`. Each join names one table and compares a column on an already
-introduced table with a column on the new table using explicit `ColumnRef`
-values. Joined columns must have matching scalar types, and all referenced
-members must use the same selected database Resource. SELECT projections and
+`Query.Joins`. Each join names one new table and requires one equality in `On`.
+Optional `And: []declaration.JoinCondition{...}` adds equality conditions to
+that same `ON` clause in authored order. For every pair, `Left.Table` explicitly
+names the base table or a prior join, and `Right.Table` explicitly names the
+new table. Columns must exist and have matching scalar types; all referenced
+members must use the same selected database Resource. For example, join on
+record ID in `On` and add tenant and zone equalities in `And` to match a
+composite association. Keeping those conditions in `ON` preserves unmatched
+base rows under a `LEFT JOIN`; putting them in `WHERE` can remove those rows.
+Normal SQL equality applies: NULL does not match NULL. An unmatched LEFT JOIN
+still yields nullable joined outputs. Normalization copies the condition slice,
+counts its nodes toward the existing limit and binds it to the logical digest.
+An empty `And` is omitted from JSON and retains the existing single-key SQL form.
+SELECT projections and
 ordering may explicitly name the base table or an already introduced join
 table; the SQL lowerer uses stable aliases and qualifies those columns
 deterministically. Predicates may compare columns from the base or an already
@@ -919,6 +929,21 @@ unmatched joins, matched all-null values and present zero values have separate
 assertions. Schema migrations and seed inserts use public compiler APIs; only
 test database creation/removal uses handwritten SQL. This bounded fixture does
 not establish the complete generated-contract or backend compatibility gate.
+
+Composite-join acceptance validates local/imported INNER/LEFT joins, ordered
+conditions, declaration limits, invalid references/types, framed analysis and
+emission, and compilation of the generated provider:
+
+```powershell
+go test ./declaration ./postgres/compiler ./cmd/plystra-data-compiler -run '^(TestNormalizeCompositeJoinCopiesConditions|TestCompositeJoinConditionsCountTowardNodeLimit|TestCompileCompositeEqualityJoin|TestCompositeEqualityJoinRejectsInvalidConditions|TestCompositeEqualityJoinCanUseEarlierJoinKeys|TestGeneratedCompositeJoin(BuildsFromSource|RejectsInvalidSource)|TestCompilerCommandValidatesCompositeJoin)$' -count=1
+```
+
+`TestGeneratedCompositeJoinPostgres` uses the same integration environment and
+runs its generated public consumer normally and with race instrumentation.
+It verifies composite tenant/ID/zone associations, unmatched base rows, NULL
+versus empty text, cursor pages with typed row limits, DISTINCT, aggregate
+counts and a joined guard that rolls back an earlier insert without publishing
+partial output. Domain authority remains application-owned.
 
 Ungrouped-HAVING acceptance runs named compiler and real-source checks:
 

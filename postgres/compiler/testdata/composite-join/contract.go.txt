@@ -1,0 +1,40 @@
+package contract
+
+import "context"
+
+//plystra:resource records.access/v1
+type Resource interface {
+	List(context.Context, Page) ([]Row, error)
+	Matched(context.Context, Scope) ([]Match, error)
+	Summary(context.Context, Scope) (Counts, error)
+	Record(context.Context, Key) (Recorded, error)
+	Receipt(context.Context, Key) (*Receipt, error)
+}
+
+type Page struct {
+	Tenant string
+	Cursor int64
+	Limit  int64
+}
+type Scope struct{ Tenant string }
+type Key struct {
+	Tenant string
+	ID     int64
+}
+type Row struct {
+	ID    int64
+	Label *string
+}
+type Match struct {
+	ID    int64
+	Label string
+}
+type Counts struct {
+	Rows    int64
+	Matched int64
+}
+type Recorded struct {
+	ID    int64
+	Label *string
+}
+type Receipt struct{ ID int64 }

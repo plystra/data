@@ -746,6 +746,19 @@ func (d modelDecoder) joins(value ast.Expr) ([]declaration.Join, error) {
 				return nil, err
 			}
 		}
+		if field, ok := fields["And"]; ok {
+			conditions, err := d.slice(field)
+			if err != nil {
+				return nil, err
+			}
+			result[index].And = make([]declaration.JoinCondition, len(conditions))
+			for i, condition := range conditions {
+				result[index].And[i], err = d.joinCondition(condition)
+				if err != nil {
+					return nil, err
+				}
+			}
+		}
 	}
 	return result, nil
 }

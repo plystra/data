@@ -298,24 +298,6 @@ func joinSQL(owner SchemaMember, baseTable declaration.Table, query declaration.
 		if _, exists := introduced[join.Table]; exists {
 			return "", nil, fmt.Errorf("duplicate join table %s", join.Table.Symbol)
 		}
-		left, exists := introduced[join.On.Left.Table]
-		if !exists {
-			return "", nil, fmt.Errorf("join left table %s is not introduced", join.On.Left.Table.Symbol)
-		}
-		if join.On.Right.Table != join.Table {
-			return "", nil, fmt.Errorf("join right table does not match %s", join.Table.Symbol)
-		}
-		leftColumn, exists := columnByID(left.table, join.On.Left.Column)
-		if !exists {
-			return "", nil, fmt.Errorf("join left column %s is not present", join.On.Left.Column)
-		}
-		rightColumn, exists := columnByID(table, join.On.Right.Column)
-		if !exists {
-			return "", nil, fmt.Errorf("join right column %s is not present", join.On.Right.Column)
-		}
-		if leftColumn.Type != rightColumn.Type {
-			return "", nil, fmt.Errorf("join column types do not match: %s and %s", leftColumn.ID, rightColumn.ID)
-		}
 		kind := "INNER"
 		if join.Kind == declaration.JoinLeft {
 			kind = "LEFT"
@@ -323,7 +305,30 @@ func joinSQL(owner SchemaMember, baseTable declaration.Table, query declaration.
 			return "", nil, fmt.Errorf("unsupported join kind %q", join.Kind)
 		}
 		alias := "t" + strconv.Itoa(index+1)
-		fmt.Fprintf(&sql, " %s JOIN %s.%s AS %s ON %s.%s = %s.%s", kind, quoteIdentifier(member.Model.Namespace), quoteIdentifier(table.ID), quoteIdentifier(alias), quoteIdentifier(left.alias), quoteIdentifier(leftColumn.ID), quoteIdentifier(alias), quoteIdentifier(rightColumn.ID))
+		conditions := append([]declaration.JoinCondition{join.On}, join.And...)
+		comparisons := make([]string, len(conditions))
+		for i, condition := range conditions {
+			left, exists := introduced[condition.Left.Table]
+			if !exists {
+				return "", nil, fmt.Errorf("join left table %s is not introduced", condition.Left.Table.Symbol)
+			}
+			if condition.Right.Table != join.Table {
+				return "", nil, fmt.Errorf("join right table does not match %s", join.Table.Symbol)
+			}
+			leftColumn, exists := columnByID(left.table, condition.Left.Column)
+			if !exists {
+				return "", nil, fmt.Errorf("join left column %s is not present", condition.Left.Column)
+			}
+			rightColumn, exists := columnByID(table, condition.Right.Column)
+			if !exists {
+				return "", nil, fmt.Errorf("join right column %s is not present", condition.Right.Column)
+			}
+			if leftColumn.Type != rightColumn.Type {
+				return "", nil, fmt.Errorf("join column types do not match: %s and %s", leftColumn.ID, rightColumn.ID)
+			}
+			comparisons[i] = columnSQL(left.alias, leftColumn.ID) + " = " + columnSQL(alias, rightColumn.ID)
+		}
+		fmt.Fprintf(&sql, " %s JOIN %s.%s AS %s ON %s", kind, quoteIdentifier(member.Model.Namespace), quoteIdentifier(table.ID), quoteIdentifier(alias), strings.Join(comparisons, " AND "))
 		introduced[join.Table] = joinedTable{alias: alias, table: table}
 	}
 	return sql.String(), introduced, nil

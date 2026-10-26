@@ -1,0 +1,58 @@
+package model
+
+import (
+	"example.com/compositefixture/contract"
+	"github.com/plystra/data/declaration"
+)
+
+//plystra:data records.member/v1
+var Records = declaration.Member[contract.Resource]{Namespace: "records", Imports: []string{"labels.member/v1"},
+	Tables: []declaration.Table{
+		{ID: "records", Columns: []declaration.Column{{ID: "id", Type: "int64"}, {ID: "tenant", Type: "string"}, {ID: "zone", Type: "int64", Nullable: true}}, Constraints: []declaration.Constraint{{ID: "records-pk", Kind: "primary-key", Columns: []string{"tenant", "id"}}}},
+		{ID: "receipts", Columns: []declaration.Column{{ID: "id", Type: "int64"}, {ID: "tenant", Type: "string"}}, Constraints: []declaration.Constraint{{ID: "receipts-pk", Kind: "primary-key", Columns: []string{"tenant", "id"}}}},
+	},
+	Queries: []declaration.Query{
+		{ID: "list", Method: "List", Cardinality: "many", Operation: "select", Distinct: true, Table: declaration.Ref{Symbol: "records"},
+			Joins: []declaration.Join{{Kind: "left", Table: declaration.Ref{Member: "labels.member/v1", Symbol: "labels"},
+				On: declaration.JoinCondition{Left: declaration.ColumnRef{Table: declaration.Ref{Symbol: "records"}, Column: "id"}, Right: declaration.ColumnRef{Table: declaration.Ref{Member: "labels.member/v1", Symbol: "labels"}, Column: "id"}},
+				And: []declaration.JoinCondition{
+					{Left: declaration.ColumnRef{Table: declaration.Ref{Symbol: "records"}, Column: "tenant"}, Right: declaration.ColumnRef{Table: declaration.Ref{Member: "labels.member/v1", Symbol: "labels"}, Column: "tenant"}},
+					{Left: declaration.ColumnRef{Table: declaration.Ref{Symbol: "records"}, Column: "zone"}, Right: declaration.ColumnRef{Table: declaration.Ref{Member: "labels.member/v1", Symbol: "labels"}, Column: "zone"}},
+				},
+			}},
+			Parameters: []declaration.Parameter{{ID: "tenant", Type: "string", GoField: "Tenant"}, {ID: "cursor", Type: "int64", GoField: "Cursor"}, {ID: "limit", Type: "int64", GoField: "Limit"}},
+			Predicate: declaration.Predicate{Kind: "and", Items: []declaration.Predicate{
+				{Kind: "equal", Left: declaration.ColumnRef{Column: "tenant"}, Value: declaration.Value{Kind: "string", Set: true, Parameter: "tenant"}},
+				{Kind: "greater", Left: declaration.ColumnRef{Column: "id"}, Value: declaration.Value{Kind: "int64", Set: true, Parameter: "cursor"}},
+			}},
+			Projection: []declaration.Projection{{Column: "id"}, {Table: declaration.Ref{Member: "labels.member/v1", Symbol: "labels"}, Column: "label"}},
+			Results: []declaration.ResultField{{ID: "id", Source: "id", Type: "int64", GoField: "ID"}, {ID: "label", Source: "label", Type: "string", Nullable: true, GoField: "Label"}},
+			Ordering: []declaration.Ordering{{Column: "id", Direction: "asc"}}, LimitParameter: "limit",
+		},
+		QUERY_DECLARATIONS
+		{ID: "begin", Operation: "insert", Table: declaration.Ref{Symbol: "receipts"}, Parameters: []declaration.Parameter{{ID: "tenant", Type: "string"}, {ID: "id", Type: "int64"}},
+			Assignments: []declaration.Assignment{{Column: "tenant", Value: declaration.Value{Kind: "string", Set: true, Parameter: "tenant"}}, {Column: "id", Value: declaration.Value{Kind: "int64", Set: true, Parameter: "id"}}},
+			Returning: []declaration.Projection{{Column: "id"}}, Results: []declaration.ResultField{{ID: "id", Source: "id", Type: "int64"}},
+		},
+		{ID: "receipt", Method: "Receipt", Cardinality: "zero_or_one", Operation: "select", Table: declaration.Ref{Symbol: "receipts"},
+			Parameters: []declaration.Parameter{{ID: "tenant", Type: "string", GoField: "Tenant"}, {ID: "id", Type: "int64", GoField: "ID"}},
+			Predicate: declaration.Predicate{Kind: "and", Items: []declaration.Predicate{
+				{Kind: "equal", Left: declaration.ColumnRef{Column: "tenant"}, Value: declaration.Value{Kind: "string", Set: true, Parameter: "tenant"}},
+				{Kind: "equal", Left: declaration.ColumnRef{Column: "id"}, Value: declaration.Value{Kind: "int64", Set: true, Parameter: "id"}},
+			}}, Projection: []declaration.Projection{{Column: "id"}}, Results: []declaration.ResultField{{ID: "id", Source: "id", Type: "int64", GoField: "ID"}},
+		},
+	},
+	Plans: []declaration.Plan{{ID: "record", Method: "Record", Parameters: []declaration.Parameter{{ID: "tenant", Type: "string", GoField: "Tenant"}, {ID: "id", Type: "int64", GoField: "ID"}},
+		Statements: []declaration.PlanStatement{
+			{ID: "begin", Query: declaration.Ref{Symbol: "begin"}, Cardinality: "exactly_one", Affected: declaration.AffectedRows{Set: true, Min: 1, Max: 1}, Bindings: []declaration.PlanBinding{{Parameter: "tenant", FromParameter: "tenant"}, {Parameter: "id", FromParameter: "id"}}},
+			{ID: "guard", Query: declaration.Ref{Symbol: "guard"}, Cardinality: "exactly_one", Bindings: []declaration.PlanBinding{{Parameter: "tenant", FromParameter: "tenant"}, {Parameter: "id", FromStatement: "begin", FromResult: "id"}}},
+		}, Outputs: []declaration.PlanOutput{{Statement: "begin", Result: "id", GoField: "ID"}, {Statement: "guard", Result: "label", GoField: "Label"}},
+	}},
+}
+
+//plystra:data labels.member/v1
+var Labels = declaration.Member[declaration.NoAccess]{Namespace: "labels", Tables: []declaration.Table{{ID: "labels", Columns: []declaration.Column{
+	{ID: "id", Type: "int64"}, {ID: "tenant", Type: "string"}, {ID: "zone", Type: "int64", Nullable: true}, {ID: "label", Type: "string"},
+}}}}
+
+func init() { panic("declaration initialization must not execute") }

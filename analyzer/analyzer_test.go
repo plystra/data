@@ -1445,7 +1445,7 @@ type ColumnRef struct { Table Ref; Column string }
 type JoinKind string
 const JoinLeft JoinKind = "left"
 type JoinCondition struct { Left ColumnRef; Right ColumnRef }
-type Join struct { Kind JoinKind; Table Ref; On JoinCondition }
+type Join struct { Kind JoinKind; Table Ref; On JoinCondition; And []JoinCondition }
 type ConflictAction string
 type Conflict struct { Constraint string; Action ConflictAction; UpdateColumns []string }
 type Query struct { ID string; Method string; Cardinality Cardinality; Operation OperationKind; Table Ref; Joins []Join; Parameters []Parameter; Assignments []Assignment; Conflict Conflict; Projection []Projection; GroupBy []ColumnRef; Having Predicate; Returning []Projection; Results []ResultField; Predicate Predicate; Ordering []Ordering; Limit uint64; HasLimit bool; Offset uint64; HasOffset bool }

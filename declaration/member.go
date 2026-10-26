@@ -275,10 +275,12 @@ type JoinCondition struct {
 	Right ColumnRef `json:"right"`
 }
 
+// Join requires On and every And equality to match before retaining a joined row.
 type Join struct {
-	Kind  JoinKind      `json:"kind"`
-	Table Ref           `json:"table"`
-	On    JoinCondition `json:"on"`
+	Kind  JoinKind        `json:"kind"`
+	Table Ref             `json:"table"`
+	On    JoinCondition   `json:"on"`
+	And   []JoinCondition `json:"and,omitempty"`
 }
 
 type AggregateKind string
@@ -548,6 +550,9 @@ func cloneQueries(queries []Query) []Query {
 	for i, query := range queries {
 		result[i] = query
 		result[i].Joins = append([]Join(nil), query.Joins...)
+		for join := range query.Joins {
+			result[i].Joins[join].And = append([]JoinCondition(nil), query.Joins[join].And...)
+		}
 		result[i].Parameters = append([]Parameter(nil), query.Parameters...)
 		result[i].Assignments = make([]Assignment, len(query.Assignments))
 		for assignment := range query.Assignments {
@@ -934,14 +939,16 @@ func validateQuery(query Query, imports map[string]struct{}, tables map[string]T
 		if _, exists := introduced[key]; exists {
 			return fmt.Errorf("%w: join table %q", ErrDuplicate, join.Table.Symbol)
 		}
-		if err := validateRef(join.On.Left.Table, imports); err != nil {
-			return err
-		}
-		if _, exists := introduced[refKey(join.On.Left.Table)]; !exists || !validSymbol(join.On.Left.Column) {
-			return fmt.Errorf("%w: join left column %q", ErrReference, join.On.Left.Column)
-		}
-		if join.On.Right.Table != join.Table || !validSymbol(join.On.Right.Column) {
-			return fmt.Errorf("%w: join right column %q", ErrReference, join.On.Right.Column)
+		for _, condition := range append([]JoinCondition{join.On}, join.And...) {
+			if err := validateRef(condition.Left.Table, imports); err != nil {
+				return err
+			}
+			if _, exists := introduced[refKey(condition.Left.Table)]; !exists || !validSymbol(condition.Left.Column) {
+				return fmt.Errorf("%w: join left column %q", ErrReference, condition.Left.Column)
+			}
+			if condition.Right.Table != join.Table || !validSymbol(condition.Right.Column) {
+				return fmt.Errorf("%w: join right column %q", ErrReference, condition.Right.Column)
+			}
 		}
 		introduced[key] = struct{}{}
 	}
@@ -1675,6 +1682,9 @@ func nodeCount(model Model) int {
 			conflictNodes = 1
 		}
 		count += len(query.Joins)*4 + len(query.Parameters) + len(query.Assignments) + conflictNodes + len(query.Conflict.UpdateColumns) + len(query.Projection) + len(query.GroupBy) + len(query.Returning) + len(query.Results) + len(query.Ordering) + predicateCount(query.Predicate) + predicateCount(query.Having)
+		for _, join := range query.Joins {
+			count += len(join.And) * 3
+		}
 		for _, assignment := range query.Assignments {
 			if assignment.ReplacePrefix != (PrefixReplacement{}) {
 				count += 3
