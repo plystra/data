@@ -234,7 +234,15 @@ and an absent predicate cannot carry operands or nested items. Invalid shapes
 are rejected before SQL emission.
 Comparison operands use explicit `ColumnRef` values and accept either an
 introduced column or a declared typed parameter/literal. Assignments accept
-declared typed parameters or closed literal values. An `INSERT` or `UPDATE`
+declared typed parameters or closed literal values. `Member.Normalize` and
+`Member.Digest` validate local assignment targets before returning a model or
+digest. A missing column wraps `declaration.ErrReference`; a scalar or target
+nullability mismatch wraps both `declaration.ErrInvalidSchema` and
+`declaration.ErrTypeMismatch`. Rejected declarations return a zero model or
+empty digest. Mixed assignment forms remain schema-shape errors. Imported
+target checks require resolved analysis; analysis and PostgreSQL lowering
+validate both local and imported targets independently.
+An `INSERT` or `UPDATE`
 assignment may use `SetNull: true` to write SQL NULL to a nullable column of
 any supported scalar type. It requires empty `Value`, `Increment` and
 `ReplacePrefix` fields. Analysis validates local and imported target nullability;
@@ -963,6 +971,14 @@ The module path is `github.com/plystra/data`.
 Use ordinary Go Module resolution with `GOWORK=off` when validating this
 repository. Keep Data validation and release state independent from the local
 `core-workspace/go.work` convenience workspace.
+
+Local assignment normalization and public compiler diagnostics have named
+checks for all scalar kinds, literal and parameter values, missing columns,
+NULL, increments, prefix replacement and deferred imported targets:
+
+```powershell
+go test ./declaration ./cmd/plystra-data-compiler -run '^(TestNormalizeRejectsMissingLocalAssignmentColumns|TestNormalizeValidatesLocalAssignmentScalarTypes|TestNormalizeValidatesLocalAssignmentForms|TestNormalizeDefersImportedAssignmentTargets|TestCompilerCommandValidatesLocalAssignmentTargets|TestCompilerCommandValidatesNullAssignments|TestCompilerCommandValidatesPrefixReplacement)$' -count=1
+```
 
 Public generation acceptance against a real compatible Core CLI is available
 on Windows and Linux. Set `PLYSTRA_TEST_CORE_CLI` to the absolute `plystra`

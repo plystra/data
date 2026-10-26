@@ -680,6 +680,8 @@ func (a *analysis) inspectRoot(pkg *parsedPackage, file *ast.File, spec *ast.Val
 		code := CodeInvalidRootShape
 		if errors.Is(err, declaration.ErrReference) {
 			code = CodeUnresolvedReference
+		} else if errors.Is(err, declaration.ErrTypeMismatch) {
+			code = CodeTypeCheck
 		}
 		a.addDiagnosticWithMember(pkg, fileName(pkg, file), initializer, code, "Data declaration could not be normalized", "Correct the typed Data literal and its references before retrying.", memberID, name.Name)
 		return

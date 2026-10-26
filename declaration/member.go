@@ -33,6 +33,9 @@ var (
 	ErrLimit         = errors.New("Data declaration limit exceeded")
 	ErrUnsupported   = errors.New("unsupported Data declaration value")
 	ErrInvalidSchema = errors.New("invalid relational schema")
+	// ErrTypeMismatch identifies an assignment scalar or nullability mismatch.
+	// Such normalization errors also wrap ErrInvalidSchema.
+	ErrTypeMismatch = errors.New("declaration type mismatch")
 )
 
 // NoAccess marks a migration-only member. It is intentionally a concrete type
@@ -1034,20 +1037,12 @@ func validateQuery(query Query, imports map[string]struct{}, tables map[string]T
 			return fmt.Errorf("%w: query assignment %q", ErrDuplicate, assignment.Column)
 		}
 		seenAssignments[assignment.Column] = struct{}{}
-		if assignment.SetNull {
+		switch {
+		case assignment.SetNull:
 			if assignment.Value != (Value{}) || assignment.Increment || assignment.ReplacePrefix != (PrefixReplacement{}) {
 				return fmt.Errorf("%w: NULL assignment %s carries another value", ErrInvalidSchema, assignment.Column)
 			}
-			if query.Table.Member == "" {
-				for _, column := range tables[query.Table.Symbol].Columns {
-					if column.ID == assignment.Column && !column.Nullable {
-						return fmt.Errorf("%w: NULL assignment %s requires a nullable column", ErrInvalidSchema, assignment.Column)
-					}
-				}
-			}
-			continue
-		}
-		if assignment.ReplacePrefix != (PrefixReplacement{}) {
+		case assignment.ReplacePrefix != (PrefixReplacement{}):
 			if query.Operation != OperationUpdate || assignment.Increment || assignment.Value != (Value{}) {
 				return fmt.Errorf("%w: prefix replacement assignment %s", ErrInvalidSchema, assignment.Column)
 			}
@@ -1059,30 +1054,36 @@ func validateQuery(query Query, imports map[string]struct{}, tables map[string]T
 					return fmt.Errorf("%w: prefix replacement assignment %s: %v", ErrInvalidSchema, assignment.Column, err)
 				}
 			}
-			if query.Table.Member == "" {
-				for _, column := range tables[query.Table.Symbol].Columns {
-					if column.ID == assignment.Column && column.Type != TypeString {
-						return fmt.Errorf("%w: prefix replacement assignment %s requires a string column", ErrInvalidSchema, assignment.Column)
-					}
-				}
-			}
-			continue
-		}
-		if assignment.Increment {
+		case assignment.Increment:
 			if query.Operation != OperationUpdate || assignment.Value != (Value{}) {
 				return fmt.Errorf("%w: increment assignment %s", ErrInvalidSchema, assignment.Column)
 			}
-			if query.Table.Member == "" {
-				for _, column := range tables[query.Table.Symbol].Columns {
-					if column.ID == assignment.Column && (column.Type != TypeInt64 || column.Nullable) {
-						return fmt.Errorf("%w: increment assignment %s requires non-null int64", ErrInvalidSchema, assignment.Column)
-					}
-				}
+		default:
+			if err := validateQueryValue(assignment.Value, parameters); err != nil {
+				return fmt.Errorf("%w: assignment %s: %v", ErrInvalidSchema, assignment.Column, err)
 			}
-			continue
 		}
-		if err := validateQueryValue(assignment.Value, parameters); err != nil {
-			return fmt.Errorf("%w: assignment %s: %v", ErrInvalidSchema, assignment.Column, err)
+		if query.Table.Member == "" {
+			column, found := tableColumn(tables[query.Table.Symbol], assignment.Column)
+			if !found {
+				return fmt.Errorf("%w: assignment column %q", ErrReference, assignment.Column)
+			}
+			switch {
+			case assignment.SetNull:
+				if !column.Nullable {
+					return fmt.Errorf("%w: %w: NULL assignment %s requires a nullable column", ErrInvalidSchema, ErrTypeMismatch, assignment.Column)
+				}
+			case assignment.Increment:
+				if column.Type != TypeInt64 || column.Nullable {
+					return fmt.Errorf("%w: %w: increment assignment %s requires non-null int64", ErrInvalidSchema, ErrTypeMismatch, assignment.Column)
+				}
+			case assignment.ReplacePrefix != (PrefixReplacement{}):
+				if column.Type != TypeString {
+					return fmt.Errorf("%w: %w: prefix replacement assignment %s requires a string column", ErrInvalidSchema, ErrTypeMismatch, assignment.Column)
+				}
+			case column.Type != assignment.Value.Kind:
+				return fmt.Errorf("%w: %w: assignment %s requires %s", ErrInvalidSchema, ErrTypeMismatch, assignment.Column, column.Type)
+			}
 		}
 	}
 	seenUpdates := make(map[string]struct{}, len(query.Conflict.UpdateColumns))

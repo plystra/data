@@ -370,7 +370,7 @@ func TestNormalizeRequiresPlanAssertionsMatchingQueryOperation(t *testing.T) {
 }
 
 func TestNormalizeQueryParametersAndAssignments(t *testing.T) {
-	member := declaration.Member[access]{Namespace: "authn", Tables: []declaration.Table{{ID: "accounts"}}, Queries: []declaration.Query{{
+	member := declaration.Member[access]{Namespace: "authn", Tables: []declaration.Table{{ID: "accounts", Columns: []declaration.Column{{ID: "id", Type: declaration.TypeInt64}, {ID: "z-column", Type: declaration.TypeString}, {ID: "a-column", Type: declaration.TypeString}}}}, Queries: []declaration.Query{{
 		ID: "update", Operation: declaration.OperationUpdate, Table: declaration.Ref{Symbol: "accounts"},
 		Parameters:  []declaration.Parameter{{ID: "z-id", Type: declaration.TypeInt64}, {ID: "a-email", Type: declaration.TypeString}},
 		Assignments: []declaration.Assignment{{Column: "z-column", Value: declaration.Value{Kind: declaration.TypeString, Set: true, Parameter: "a-email"}}, {Column: "a-column", Value: declaration.Value{Kind: declaration.TypeString, Set: true, Parameter: "a-email"}}},

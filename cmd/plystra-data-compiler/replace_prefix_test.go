@@ -41,7 +41,7 @@ var Rewrite = declaration.Member[declaration.NoAccess]{Namespace: "rewrite",
 		code           analyzer.DiagnosticCode
 	}{
 		{name: "valid"},
-		{"non-text target", `Column: "path", ReplacePrefix:`, `Column: "id", ReplacePrefix:`, analyzer.CodeInvalidRootShape},
+		{"non-text target", `Column: "path", ReplacePrefix:`, `Column: "id", ReplacePrefix:`, analyzer.CodeTypeCheck},
 		{"missing operand", `Set: true, Parameter: "with"`, `Parameter: "with"`, analyzer.CodeInvalidRootShape},
 		{"mixed increment", `Column: "path", ReplacePrefix:`, `Column: "path", Increment: true, ReplacePrefix:`, analyzer.CodeInvalidRootShape},
 	} {

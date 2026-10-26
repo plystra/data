@@ -31,12 +31,15 @@ var Nullable = declaration.Member[declaration.NoAccess]{Namespace: "nullable",
   Predicate: declaration.Predicate{Kind: "equal", Left: declaration.ColumnRef{Column: "id"}, Value: declaration.Value{Kind: "int64", Set: true, Int64: 1}},
  }},
 }`
-	for _, test := range []struct{ name, from, to string }{
+	for _, test := range []struct {
+		name, from, to string
+		code           analyzer.DiagnosticCode
+	}{
 		{name: "valid"},
-		{"required target", `Column: "label", SetNull: true`, `Column: "id", SetNull: true`},
-		{"missing value", `SetNull: true`, `SetNull: false`},
-		{"mixed value", `SetNull: true`, `SetNull: true, Value: declaration.Value{Kind: "string", Set: true}`},
-		{"mixed increment", `SetNull: true`, `SetNull: true, Increment: true`},
+		{"required target", `Column: "label", SetNull: true`, `Column: "id", SetNull: true`, analyzer.CodeTypeCheck},
+		{"missing value", `SetNull: true`, `SetNull: false`, analyzer.CodeInvalidRootShape},
+		{"mixed value", `SetNull: true`, `SetNull: true, Value: declaration.Value{Kind: "string", Set: true}`, analyzer.CodeInvalidRootShape},
+		{"mixed increment", `SetNull: true`, `SetNull: true, Increment: true`, analyzer.CodeInvalidRootShape},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			modified := source
@@ -60,11 +63,11 @@ var Nullable = declaration.Member[declaration.NoAccess]{Namespace: "nullable",
 				t.Fatal("invalid NULL assignment accepted")
 			}
 			for _, diagnostic := range response.Diagnostics {
-				if diagnostic.Code == analyzer.CodeInvalidRootShape {
+				if diagnostic.Code == test.code {
 					return
 				}
 			}
-			t.Fatalf("missing invalid-root diagnostic: %#v", response.Diagnostics)
+			t.Fatalf("missing %s diagnostic: %#v", test.code, response.Diagnostics)
 		})
 	}
 }
