@@ -196,6 +196,9 @@ func compileMigrationSQL(member SchemaMember, item declaration.Migration, byID m
 			if err != nil {
 				return "", fmt.Errorf("%w: migration %s create table: %v", ErrSchemaCompilation, item.ID, err)
 			}
+			if err := validateNamespaceIdentifier(targetMember.Model.Namespace); err != nil {
+				return "", err
+			}
 			if err := relations.addTable(targetMember, table); err != nil {
 				return "", err
 			}

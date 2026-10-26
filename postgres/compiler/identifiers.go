@@ -2,9 +2,17 @@ package compiler
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/plystra/data/declaration"
 )
+
+func validateNamespaceIdentifier(namespace string) error {
+	if strings.HasPrefix(namespace, "pg_") {
+		return fmt.Errorf("%w: namespace %q uses PostgreSQL's reserved pg_ prefix", ErrSchemaCompilation, namespace)
+	}
+	return nil
+}
 
 func validateIdentifier(name string) error {
 	if len(name) > 63 {

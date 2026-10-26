@@ -60,6 +60,9 @@ func CompileSchema(members []SchemaMember) (SchemaArtifact, error) {
 		if err != nil {
 			return SchemaArtifact{}, fmt.Errorf("%w: member %s: %v", ErrSchemaCompilation, member.MemberID, err)
 		}
+		if err := validateNamespaceIdentifier(model.Namespace); err != nil {
+			return SchemaArtifact{}, err
+		}
 		if _, exists := byID[member.MemberID]; exists {
 			return SchemaArtifact{}, fmt.Errorf("%w: duplicate member %s", ErrSchemaCompilation, member.MemberID)
 		}

@@ -74,6 +74,9 @@ func normalizeQueryMembers(members []SchemaMember) ([]SchemaMember, map[string]S
 		if err != nil {
 			return nil, nil, fmt.Errorf("%w: member %s: %v", ErrQueryCompilation, member.MemberID, err)
 		}
+		if err := validateNamespaceIdentifier(model.Namespace); err != nil {
+			return nil, nil, fmt.Errorf("%w: member %s: %v", ErrQueryCompilation, member.MemberID, err)
+		}
 		if _, exists := byID[member.MemberID]; exists {
 			return nil, nil, fmt.Errorf("%w: duplicate member %s", ErrQueryCompilation, member.MemberID)
 		}

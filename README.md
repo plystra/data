@@ -178,6 +178,11 @@ artifacts. The restriction applies to column definitions: table, index,
 constraint and query output names remain valid, as do ordinary columns such
 as `oid` and `xmin-value`. Unused frozen snapshot names and retained migration
 artifacts are unchanged.
+PostgreSQL reserves schema names beginning with `pg_`. Backend compilation
+rejects current member namespaces with that prefix and fresh `CREATE SCHEMA`
+definitions from frozen migrations before returning artifacts. Logical source
+analysis is unchanged. Names such as `pg`, `pgrecords`, `app_pg`, `pgx_records`
+and `public` remain valid; exact retained migration artifacts are unchanged.
 Each foreign key must reference exactly the columns of a primary key, unique
 constraint, or unique index. Column order may differ from the target key;
 subsets, supersets, repeated target columns, and ordinary indexes do not qualify.
