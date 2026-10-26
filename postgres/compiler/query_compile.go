@@ -277,6 +277,8 @@ func compileSelect(owner, tableMember SchemaMember, table declaration.Table, que
 	}
 	if query.HasOffset {
 		fmt.Fprintf(&sql, " OFFSET %s", strconv.FormatUint(query.Offset, 10))
+	} else if query.OffsetParameter != "" {
+		fmt.Fprintf(&sql, " OFFSET $%d", parameters[query.OffsetParameter].index)
 	}
 	sql.WriteString(";\n")
 	return sql.String(), nil

@@ -1,0 +1,134 @@
+//go:build integration
+
+package checks_test
+
+import (
+	"context"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"reflect"
+	"testing"
+	"time"
+
+	"example.com/offsetfixture/contract"
+	access "example.com/offsetfixture/dataaccess/database.primary/providers/pages.member/v1"
+	"github.com/plystra/data/database"
+	"github.com/plystra/data/postgres"
+	"github.com/plystra/kernel/configuration"
+)
+
+//go:embed seed.json
+var seed []byte
+
+func TestGeneratedParameterOffset(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	resolver, err := configuration.NewResolver(configuration.ResolverOptions{MaximumValueBytes: 4096})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reference, err := configuration.NewEnvironmentReference("PLYSTRA_CHECK_DATABASE_URL")
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret, err := resolver.Resolve(ctx, reference)
+	if err != nil {
+		t.Fatal("resolve test database secret failed")
+	}
+	backend, err := postgres.New(postgres.Config{URL: secret, MaxConnections: 2, HealthTimeout: 5 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := backend.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer backend.Stop(context.Background())
+	provider, err := access.New(backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var resource contract.Resource = provider
+	if rows, err := resource.List(ctx, contract.PageRequest{Skip: 2}); err != nil || len(rows) != 0 {
+		t.Fatalf("empty table: %#v, %v", rows, err)
+	}
+	var plan database.Plan
+	if err := json.Unmarshal(seed, &plan); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := backend.Exec(ctx, plan); err != nil {
+		t.Fatal("compiled seed failed", err)
+	}
+	want := []contract.Row{{ID: 1, Category: "a"}, {ID: 2, Category: "a"}, {ID: 3, Category: "b"}, {ID: 4, Category: "c"}, {ID: 5, Category: "c"}}
+	groups := []contract.Group{{Category: "a", Total: 2}, {Category: "b", Total: 1}, {Category: "c", Total: 2}}
+	for _, skip := range []int64{0, 1, 2, 4, 5, 20, 1<<63 - 1} {
+		rows, err := resource.List(ctx, contract.PageRequest{Skip: skip})
+		start := len(want)
+		if skip < int64(start) {
+			start = int(skip)
+		}
+		if err != nil || len(rows) != len(want)-start || (len(rows) > 0 && !reflect.DeepEqual(rows, want[start:])) {
+			t.Fatalf("list offset %d: %#v, %v", skip, rows, err)
+		}
+		got, err := resource.Groups(ctx, contract.OffsetRequest{Skip: skip})
+		start = len(groups)
+		if skip < int64(start) {
+			start = int(skip)
+		}
+		if err != nil || len(got) != len(groups)-start || (len(got) > 0 && !reflect.DeepEqual(got, groups[start:])) {
+			t.Fatalf("group offset %d: %#v, %v", skip, got, err)
+		}
+	}
+	if rows, err := resource.List(ctx, contract.PageRequest{After: 2, Skip: 1}); err != nil || !reflect.DeepEqual(rows, want[3:]) {
+		t.Fatalf("filter before offset: %#v, %v", rows, err)
+	}
+	for _, test := range []struct {
+		size, skip int64
+		start, end int
+	}{
+		{2, 0, 0, 2}, {2, 2, 2, 4}, {2, 4, 4, 5}, {2, 5, 5, 5}, {2, 1<<63 - 1, 5, 5}, {0, 2, 2, 2}, {1<<63 - 1, 2, 2, 5},
+	} {
+		rows, err := resource.Window(ctx, contract.Window{Size: test.size, Skip: test.skip})
+		expected := want[test.start:test.end]
+		if err != nil || len(rows) != len(expected) || (len(rows) > 0 && !reflect.DeepEqual(rows, expected)) {
+			t.Fatalf("joined window %d/%d: %#v, %v", test.size, test.skip, rows, err)
+		}
+	}
+	for skip, category := range []string{"a", "b", "c", ""} {
+		rows, err := resource.Distinct(ctx, contract.Window{Size: 1, Skip: int64(skip)})
+		if err != nil || (category == "" && len(rows) != 0) || (category != "" && (len(rows) != 1 || rows[0].Category != category)) {
+			t.Fatalf("DISTINCT before offset %d: %#v, %v", skip, rows, err)
+		}
+	}
+	if rows, err := resource.List(ctx, contract.PageRequest{Skip: -1}); !errors.Is(err, database.ErrInvalidPlan) || len(rows) != 0 || errors.Is(err, database.ErrResultUnknown) {
+		t.Fatalf("negative list offset: %#v, %v", rows, err)
+	}
+	if rows, err := resource.Groups(ctx, contract.OffsetRequest{Skip: -1}); !errors.Is(err, database.ErrInvalidPlan) || len(rows) != 0 {
+		t.Fatalf("negative group offset: %#v, %v", rows, err)
+	}
+	if rows, err := resource.Window(ctx, contract.Window{Size: 2, Skip: -1}); !errors.Is(err, database.ErrInvalidPlan) || len(rows) != 0 {
+		t.Fatalf("negative window offset: %#v, %v", rows, err)
+	}
+	if result, err := resource.InsertAndRead(ctx, contract.WriteRequest{ID: 40, Skip: -1}); !errors.Is(err, database.ErrInvalidPlan) || result != (contract.Written{}) || errors.Is(err, database.ErrResultUnknown) {
+		t.Fatalf("negative input offset published output: %#v, %v", result, err)
+	}
+	for _, request := range []contract.WriteRequest{{ID: 40, Skip: 2}, {ID: 41, Skip: 0}, {ID: 42, Skip: 1<<63 - 1}} {
+		if result, err := resource.InsertAndRead(ctx, request); err != nil || result.ID != request.ID {
+			t.Fatalf("valid offset after rollback: %#v, %v", result, err)
+		}
+	}
+	if result, err := resource.ResultBound(ctx, contract.Key{ID: -1}); !errors.Is(err, database.ErrInvalidPlan) || result != (contract.Written{}) {
+		t.Fatalf("negative result offset: %#v, %v", result, err)
+	}
+	if result, err := resource.InsertAndRead(ctx, contract.WriteRequest{ID: -1, Skip: 0}); err != nil || result.ID != -1 {
+		t.Fatalf("result offset failure did not roll back: %#v, %v", result, err)
+	}
+	for _, id := range []int64{0, 43} {
+		if result, err := resource.ResultBound(ctx, contract.Key{ID: id}); err != nil || result.ID != id {
+			t.Fatalf("result offset %d: %#v, %v", id, result, err)
+		}
+	}
+	if _, err := resource.LiteralBound(ctx, contract.Empty{}); err != nil {
+		t.Fatal("literal offset binding failed", err)
+	}
+}

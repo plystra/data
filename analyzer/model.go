@@ -683,6 +683,12 @@ func (d modelDecoder) queries(value ast.Expr) ([]declaration.Query, error) {
 				return nil, err
 			}
 		}
+		if field, ok := fields["OffsetParameter"]; ok {
+			query.OffsetParameter, err = d.string(field)
+			if err != nil {
+				return nil, err
+			}
+		}
 		result[index] = query
 	}
 	return result, nil

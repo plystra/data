@@ -167,6 +167,9 @@ func validatePlanBindings(statement PlanStatement, query Query, parameters map[s
 			if binding.Parameter == query.LimitParameter && binding.Value.Int64 < 0 {
 				return fmt.Errorf("%w: plan limit literal is negative", ErrInvalidSchema)
 			}
+			if binding.Parameter == query.OffsetParameter && binding.Value.Int64 < 0 {
+				return fmt.Errorf("%w: plan offset literal is negative", ErrInvalidSchema)
+			}
 			continue
 		}
 		if binding.FromParameter != "" {

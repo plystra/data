@@ -113,7 +113,7 @@ result bindings use the same codec. Negative, fractional, non-finite, or
 out-of-range numeric results fail decoding and roll back the transaction
 without publishing partial results.
 Every parameter of a directly callable query must be used by an assignment,
-predicate, aggregate `HAVING` expression, or `LimitParameter`; unused request
+predicate, aggregate `HAVING` expression, `LimitParameter`, or `OffsetParameter`; unused request
 fields fail analysis.
 Callable atomic plans accept 1-64 ordered local or explicitly imported SELECT,
 INSERT, UPDATE, or DELETE query references on the same named database Resource.
@@ -364,7 +364,7 @@ of a `LEFT JOIN` remains nullable even when `HAVING IS NOT NULL` filters rows.
 Grouped ordering names only projected output names without table qualifiers;
 PostgreSQL emits an alias-qualified grouping column for joined queries, a
 base-table-qualified column without joins, or an aggregate expression. Grouped
-queries may use literal or parameterized `LIMIT` and literal `OFFSET` when
+queries may use literal or parameterized `LIMIT` and `OFFSET` when
 ordering includes every projected grouping key; an aggregate output may precede
 those keys. Explicit
 zero bounds are allowed. Values without their presence flag or beyond
@@ -410,16 +410,23 @@ separate parameter inventory. PostgreSQL emits the parameter's existing
 positional placeholder. Zero returns no rows; positive values through
 9223372036854775807 are accepted. The existing grouped ordering requirements
 still apply, and ungrouped aggregates and mutations cannot use this bound.
-Offset remains literal-only.
+`OffsetParameter: "skip"` likewise names one existing `int64` parameter and
+is exclusive with `HasOffset` and a nonzero literal `Offset`. Zero skips no
+rows; positive values through 9223372036854775807 skip that many ordered result
+rows before applying LIMIT. It can be used without LIMIT, with a literal LIMIT,
+or with `LimitParameter`; both may reference the same existing parameter.
+The existing grouped ordering requirements apply, and mutations and ungrouped
+aggregates reject this bound. Applications own stable ordering and protocol
+index conversion; Data neither interprets one-based indices nor clamps values.
 
-Atomic plans can bind the limit through a plan input, a closed `int64` literal,
+Atomic plans can bind either bound through a plan input, a closed `int64` literal,
 or an earlier non-null `int64` result from an `exactly_one` statement under the
 existing binding rules. A statically negative plan literal fails resolved
 declaration validation. PostgreSQL rejects a negative live input or earlier
 result during execution; the Resource returns `database.ErrInvalidPlan`,
 publishes no partial results, and rolls back earlier statements. It does not
-clamp or retry the request. Query metadata retains `limit_parameter` when set;
-literal-only queries retain their SQL and metadata form.
+clamp or retry the request. Query metadata retains `limit_parameter` and
+`offset_parameter` when set; absent fields preserve earlier SQL and metadata.
 `postgres/compiler.CompileMigrations(members, compiler, history)` lowers
 immutable migration operations into planner-validated SQL artifacts with logical
 and compiled digests, predecessor identity, compiler identity, and PostgreSQL
@@ -1029,6 +1036,22 @@ Unicode without normalization, empty versus NULL text, imported tables, LEFT
 JOIN filters, cursor pages, scoped UPDATE/DELETE counts and atomic-plan rollback
 without partial output. Protocol conformance and domain authority require
 application-owned behavior.
+
+Parameterized-offset acceptance derives authored sources from the existing
+limit fixture, adds joined windows and DISTINCT category pages, validates
+framed analysis/emission and builds the generated public Resource:
+
+```powershell
+go test ./postgres/compiler ./protocol ./cmd/plystra-data-compiler -run '^(TestCompileQueriesParameterOffset|TestParameterOffsetDeterminismAndLiteralControl|TestParameterOffsetRejectsInvalidDeclarations|TestParameterOffsetPlanLiteralBounds|TestCompileQueriesParameterOffsetGroupedJoin|TestGeneratedParameterOffsetBuildsFromSource|TestGeneratedParameterOffsetRejectsInvalidSource|TestEmitOffsetParameterMetadataAndTamperValidation|TestCompilerCommandValidatesParameterOffset)$' -count=1
+```
+
+`TestGeneratedParameterOffsetPostgres` uses the same integration environment
+and runs its named generated consumer normally and with race instrumentation.
+It verifies empty and exhausted input, zero through maximum offsets, filters,
+ordered grouped results, imported LEFT JOIN windows with independent LIMIT,
+DISTINCT before pagination, all three atomic-plan binding sources, negative
+runtime error categories and rollback without partial output. Protocol parsing,
+index normalization and response metadata remain application-owned.
 
 Logical-negation acceptance stages authored source, validates framed
 analysis/emission and builds its generated public Resource:
