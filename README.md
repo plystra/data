@@ -318,8 +318,9 @@ shrinking a page after generation. Projecting a joined value keeps rows whose
 complete outputs differ. For an ordinary explicitly projected DISTINCT query,
 each ordering source column must also be projected; aliases do not change that
 source-column rule. Grouped ordering retains its existing output-name rules.
-DISTINCT applies to final aggregate output rows and does not deduplicate
-aggregate inputs or express `COUNT(DISTINCT ...)` or `DISTINCT ON`.
+`Query.Distinct` applies to final aggregate output rows and does not deduplicate
+aggregate inputs. Aggregate-input DISTINCT uses the projection form below;
+`DISTINCT ON` remains unsupported.
 Logical `SELECT DISTINCT *` remains supported without typed access or plan
 acceptance; joined queries project only the base table's columns and can order
 only by those columns. False is omitted from model JSON and query metadata;
@@ -401,6 +402,19 @@ empty input (or no non-null values) produces SQL NULL. Other aggregate functions
 remain unsupported. `COUNT(*)` cannot name a table; count an
 introduced column to exclude unmatched LEFT JOIN rows. Queries without joins
 retain their existing SQL bytes.
+
+An explicit `COUNT` column projection may set `Distinct: true`, for example
+`declaration.Projection{Aggregate: declaration.AggregateCount, Distinct: true, Column: "member-id", Alias: "members"}`.
+It emits `COUNT(DISTINCT column)` and returns a non-null `int64`, including
+zero for empty or all-NULL input. PostgreSQL equality deduplicates non-null
+values; zero and empty text remain present, and NULL is excluded. Count an
+entity's identifying column within the query's explicit scope to avoid counting
+the same entity repeatedly through joined associations. The flag supports all
+eight column scalars, local or explicitly imported same-Resource tables,
+joins, grouped and ungrouped HAVING, grouped ordering/pagination and atomic
+plans. It is rejected on `COUNT(*)`, ordinary projections, other aggregates and
+mutation outputs. It counts one column, not tuples or complete rows. Absent or
+false omits the flag from model and artifact JSON and preserves ordinary COUNT.
 
 A SELECT may declare `LimitParameter: "page-size"` to use one existing named
 `int64` parameter as its row limit. That parameter maps to an authored `int64`
@@ -1119,6 +1133,23 @@ whole-row distinction across imported joins, NULL versus empty text, unchanged
 aggregate input counts, all three result cardinalities, and atomic-plan output.
 This is generic relational intent; application scope and authority remain
 explicit application predicates.
+
+COUNT DISTINCT acceptance validates typed declarations, framed source analysis,
+query/manifest metadata and the public compiler executable:
+
+```powershell
+go test ./postgres/compiler -run '^(TestCompileQueriesCountDistinct|TestCompileQueriesCountDistinctScalarsAndImportedTargets|TestCountDistinctRejectsInvalidIntent|TestCountDistinctRejectsOtherwiseValidNonaggregateOutputs|TestGeneratedCountDistinctBuildsFromSource|TestGeneratedCountDistinctRejectsInvalidSource|TestCountDistinctCompilerCommand)$' -count=1
+go test ./protocol -run '^TestEmitCountDistinctMetadataAndTamperValidation$' -count=1
+```
+
+`TestGeneratedCountDistinctPostgres` uses the same integration environment and
+runs its generated public Resource consumer normally and with race
+instrumentation. It covers repeated imported LEFT JOIN rows, unmatched input,
+NULL versus zero and empty text, three result cardinalities, grouped HAVING,
+ordering and named LIMIT/OFFSET, plus count-guard rollback and earlier-result
+binding without partial output. `TestCountDistinctScalarsPostgres` executes
+compiled plans for all eight nullable scalar types, including empty input,
+duplicate zero/empty values, full-range uint64 and an all-NULL row.
 
 Prefix-replacement acceptance uses real authored sources and generated public
 Resource providers:

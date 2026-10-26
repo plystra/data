@@ -640,6 +640,9 @@ func queryProjectionExpression(query declaration.Query, aliases map[declaration.
 		if item.Column != "" {
 			argument = columnSQL(introduced.alias, item.Column)
 		}
+		if item.Distinct {
+			argument = "DISTINCT " + argument
+		}
 		return havingExpression{sql: "COUNT(" + argument + ")", column: declaration.Column{ID: item.Column, Type: declaration.TypeInt64}}, nil
 	}
 	if item.Aggregate == declaration.AggregateMin || item.Aggregate == declaration.AggregateMax || item.Aggregate == declaration.AggregateSum {

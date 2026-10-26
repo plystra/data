@@ -1,0 +1,21 @@
+package contract
+
+import "context"
+
+//plystra:resource counts.access/v1
+type Resource interface {
+	Required(context.Context, Request) (Counts, error)
+	Optional(context.Context, Request) (*Counts, error)
+	Many(context.Context, Request) ([]Counts, error)
+	Groups(context.Context, Page) ([]Group, error)
+	Write(context.Context, WriteRequest) (Written, error)
+	Get(context.Context, Key) (*Written, error)
+}
+
+type Request struct { Scope int64; Expected int64 }
+type Counts struct { Rows int64; Matched int64; Unique int64; Labels int64 }
+type Page struct { Minimum int64; Size int64; Skip int64 }
+type Group struct { Scope int64; Unique int64; Labels int64 }
+type WriteRequest struct { ID int64; Scope int64; Expected int64 }
+type Written struct { ID int64; Observed int64 }
+type Key struct { ID int64 }

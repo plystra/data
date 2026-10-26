@@ -1,0 +1,57 @@
+package model
+
+import (
+ "example.com/countdistinctfixture/contract"
+ "github.com/plystra/data/declaration"
+)
+
+//plystra:data checks.member/v1
+var Checks = declaration.Member[contract.Resource]{Namespace: "checks", Imports: []string{"catalog.member/v1"},
+ Tables: []declaration.Table{
+  {ID: "scopes", Columns: []declaration.Column{{ID: "id", Type: "int64"}}},
+  {ID: "receipts", Columns: []declaration.Column{{ID: "id", Type: "int64"}, {ID: "observed", Type: "int64", Default: declaration.Value{Kind: "int64", Set: true, Int64: -1}}},
+   Constraints: []declaration.Constraint{{ID: "pk", Kind: "primary-key", Columns: []string{"id"}}}},
+ },
+ Queries: []declaration.Query{
+ QUERY_DECLARATIONS
+ {ID: "groups", Method: "Groups", Cardinality: "many", Operation: "select", Table: declaration.Ref{Member: "catalog.member/v1", Symbol: "records"},
+  Parameters: []declaration.Parameter{{ID: "minimum", Type: "int64", GoField: "Minimum"}, {ID: "size", Type: "int64", GoField: "Size"}, {ID: "skip", Type: "int64", GoField: "Skip"}},
+  Projection: []declaration.Projection{
+   {Column: "scope"}, {Aggregate: "count", Distinct: true, Column: "id", Alias: "unique"}, {Aggregate: "count", Distinct: true, Column: "label", Alias: "labels"}},
+  Results: []declaration.ResultField{{ID: "scope", Source: "scope", Type: "int64", GoField: "Scope"}, {ID: "unique", Source: "unique", Type: "int64", GoField: "Unique"}, {ID: "labels", Source: "labels", Type: "int64", GoField: "Labels"}},
+  GroupBy: []declaration.ColumnRef{{Column: "scope"}},
+  Having: declaration.Predicate{Kind: "greater-equal", Left: declaration.ColumnRef{Column: "unique"}, Value: declaration.Value{Kind: "int64", Set: true, Parameter: "minimum"}},
+  Ordering: []declaration.Ordering{{Column: "unique", Direction: "desc"}, {Column: "scope", Direction: "asc"}}, LimitParameter: "size", OffsetParameter: "skip",
+ },
+ {ID: "guard", Operation: "select", Table: declaration.Ref{Member: "catalog.member/v1", Symbol: "records"},
+  Parameters: []declaration.Parameter{{ID: "scope", Type: "int64"}, {ID: "expected", Type: "int64"}},
+  Predicate: declaration.Predicate{Kind: "equal", Left: declaration.ColumnRef{Column: "scope"}, Value: declaration.Value{Kind: "int64", Set: true, Parameter: "scope"}},
+  Projection: []declaration.Projection{{Aggregate: "count", Distinct: true, Column: "id", Alias: "unique"}}, Results: []declaration.ResultField{{ID: "unique", Source: "unique", Type: "int64"}},
+  Having: declaration.Predicate{Kind: "equal", Left: declaration.ColumnRef{Column: "unique"}, Value: declaration.Value{Kind: "int64", Set: true, Parameter: "expected"}},
+ },
+ {ID: "begin", Operation: "insert", Table: declaration.Ref{Symbol: "receipts"}, Parameters: []declaration.Parameter{{ID: "id", Type: "int64"}},
+  Assignments: []declaration.Assignment{{Column: "id", Value: declaration.Value{Kind: "int64", Set: true, Parameter: "id"}}}},
+ {ID: "finish", Operation: "update", Table: declaration.Ref{Symbol: "receipts"}, Parameters: []declaration.Parameter{{ID: "id", Type: "int64"}, {ID: "observed", Type: "int64"}},
+  Predicate: declaration.Predicate{Kind: "equal", Left: declaration.ColumnRef{Column: "id"}, Value: declaration.Value{Kind: "int64", Set: true, Parameter: "id"}},
+  Assignments: []declaration.Assignment{{Column: "observed", Value: declaration.Value{Kind: "int64", Set: true, Parameter: "observed"}}},
+  Returning: []declaration.Projection{{Column: "id"}, {Column: "observed"}}, Results: []declaration.ResultField{{ID: "id", Source: "id", Type: "int64"}, {ID: "observed", Source: "observed", Type: "int64"}}},
+ {ID: "get", Method: "Get", Cardinality: "zero_or_one", Operation: "select", Table: declaration.Ref{Symbol: "receipts"},
+  Parameters: []declaration.Parameter{{ID: "id", Type: "int64", GoField: "ID"}},
+  Predicate: declaration.Predicate{Kind: "equal", Left: declaration.ColumnRef{Column: "id"}, Value: declaration.Value{Kind: "int64", Set: true, Parameter: "id"}},
+  Projection: []declaration.Projection{{Column: "id"}, {Column: "observed"}}, Results: []declaration.ResultField{{ID: "id", Source: "id", Type: "int64", GoField: "ID"}, {ID: "observed", Source: "observed", Type: "int64", GoField: "Observed"}}},
+ },
+ Plans: []declaration.Plan{{ID: "write", Method: "Write", Parameters: []declaration.Parameter{{ID: "id", Type: "int64", GoField: "ID"}, {ID: "scope", Type: "int64", GoField: "Scope"}, {ID: "expected", Type: "int64", GoField: "Expected"}},
+  Statements: []declaration.PlanStatement{
+   {ID: "begin", Query: declaration.Ref{Symbol: "begin"}, Cardinality: "none", Affected: declaration.AffectedRows{Set: true, Min: 1, Max: 1}, Bindings: []declaration.PlanBinding{{Parameter: "id", FromParameter: "id"}}},
+   {ID: "guard", Query: declaration.Ref{Symbol: "guard"}, Cardinality: "exactly_one", Bindings: []declaration.PlanBinding{{Parameter: "scope", FromParameter: "scope"}, {Parameter: "expected", FromParameter: "expected"}}},
+   {ID: "finish", Query: declaration.Ref{Symbol: "finish"}, Cardinality: "exactly_one", Affected: declaration.AffectedRows{Set: true, Min: 1, Max: 1}, Bindings: []declaration.PlanBinding{{Parameter: "id", FromParameter: "id"}, {Parameter: "observed", FromStatement: "guard", FromResult: "unique"}}},
+  }, Outputs: []declaration.PlanOutput{{Statement: "finish", Result: "id", GoField: "ID"}, {Statement: "finish", Result: "observed", GoField: "Observed"}},
+ }},
+}
+
+//plystra:data catalog.member/v1
+var Catalog = declaration.Member[declaration.NoAccess]{Namespace: "catalog",
+ Tables: []declaration.Table{{ID: "records", Columns: []declaration.Column{{ID: "id", Type: "int64"}, {ID: "scope", Type: "int64"}, {ID: "label", Type: "string", Nullable: true}}}},
+}
+
+func init() { panic("declaration initialization must not execute") }

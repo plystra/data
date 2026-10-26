@@ -298,6 +298,7 @@ type Projection struct {
 	Column    string        `json:"column,omitempty"`
 	Alias     string        `json:"alias,omitempty"`
 	Aggregate AggregateKind `json:"aggregate,omitempty"`
+	Distinct  bool          `json:"distinct,omitempty"`
 }
 
 // ResultField maps one named query output to a typed result field.
@@ -1169,6 +1170,9 @@ func validateQuery(query Query, imports map[string]struct{}, tables map[string]T
 		return fmt.Errorf("%w: aggregate query modifiers", ErrUnsupported)
 	}
 	for _, projection := range outputs {
+		if projection.Distinct && (projection.Aggregate != AggregateCount || projection.Column == "") {
+			return fmt.Errorf("%w: distinct aggregate requires COUNT over one column", ErrUnsupported)
+		}
 		if projection.Aggregate == "" {
 			if !validSymbol(projection.Column) {
 				return fmt.Errorf("%w: query projection %q", ErrInvalidSchema, projection.Column)

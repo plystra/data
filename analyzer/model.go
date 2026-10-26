@@ -863,6 +863,12 @@ func (d modelDecoder) projections(value ast.Expr) ([]declaration.Projection, err
 			}
 			item.Aggregate = declaration.AggregateKind(value)
 		}
+		if field, ok := fields["Distinct"]; ok {
+			item.Distinct, err = d.bool(field)
+			if err != nil {
+				return nil, err
+			}
+		}
 		result[index] = item
 	}
 	return result, nil
