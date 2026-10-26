@@ -110,6 +110,12 @@ func (a *analysis) validateMemberReferences(root Root, symbols map[string]member
 				a.validateColumn(root, target, assignment.Column)
 				continue
 			}
+			if assignment.SetNull {
+				if !column.Nullable {
+					a.referenceDiagnostic(root, CodeTypeCheck, "Data NULL assignment requires a nullable column", "Choose a nullable target column for an explicit NULL assignment.", assignment.Column)
+				}
+				continue
+			}
 			if assignment.ReplacePrefix != (declaration.PrefixReplacement{}) {
 				if column.Type != declaration.TypeString {
 					a.referenceDiagnostic(root, CodeTypeCheck, "Data prefix replacement requires a string column", "Choose a string column for an UPDATE prefix replacement.", assignment.Column)

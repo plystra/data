@@ -128,6 +128,7 @@ type Parameter struct {
 type Assignment struct {
 	Column        string            `json:"column"`
 	Value         Value             `json:"value"`
+	SetNull       bool              `json:"set_null,omitempty"`
 	Increment     bool              `json:"increment,omitempty"`
 	ReplacePrefix PrefixReplacement `json:"replace_prefix,omitzero"`
 }
@@ -1015,6 +1016,19 @@ func validateQuery(query Query, imports map[string]struct{}, tables map[string]T
 			return fmt.Errorf("%w: query assignment %q", ErrDuplicate, assignment.Column)
 		}
 		seenAssignments[assignment.Column] = struct{}{}
+		if assignment.SetNull {
+			if assignment.Value != (Value{}) || assignment.Increment || assignment.ReplacePrefix != (PrefixReplacement{}) {
+				return fmt.Errorf("%w: NULL assignment %s carries another value", ErrInvalidSchema, assignment.Column)
+			}
+			if query.Table.Member == "" {
+				for _, column := range tables[query.Table.Symbol].Columns {
+					if column.ID == assignment.Column && !column.Nullable {
+						return fmt.Errorf("%w: NULL assignment %s requires a nullable column", ErrInvalidSchema, assignment.Column)
+					}
+				}
+			}
+			continue
+		}
 		if assignment.ReplacePrefix != (PrefixReplacement{}) {
 			if query.Operation != OperationUpdate || assignment.Increment || assignment.Value != (Value{}) {
 				return fmt.Errorf("%w: prefix replacement assignment %s", ErrInvalidSchema, assignment.Column)

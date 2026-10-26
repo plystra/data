@@ -234,7 +234,17 @@ and an absent predicate cannot carry operands or nested items. Invalid shapes
 are rejected before SQL emission.
 Comparison operands use explicit `ColumnRef` values and accept either an
 introduced column or a declared typed parameter/literal. Assignments accept
-declared typed parameters or closed literal values. An `UPDATE` assignment
+declared typed parameters or closed literal values. An `INSERT` or `UPDATE`
+assignment may use `SetNull: true` to write SQL NULL to a nullable column of
+any supported scalar type. It requires empty `Value`, `Increment` and
+`ReplacePrefix` fields. Analysis validates local and imported target nullability;
+PostgreSQL lowering repeats that check and emits literal `NULL`. For INSERT,
+this overrides a column default, while omitting the assignment keeps the
+default. For UPDATE, it clears the stored value. Empty text and scalar zero
+values remain present values. Nullable RETURNING mappings, explicit conflict
+updates through `EXCLUDED`, affected-row counts and atomic plans use the same
+form. Query and plan inputs retain their non-null scalar contracts.
+An `UPDATE` assignment
 may instead increment a non-null `int64` target column by one, with no value
 operand; `INSERT` cannot use this form. Analysis checks assignment columns
 and value or increment types against local or imported target tables.
@@ -955,6 +965,20 @@ and runs its named consumer in normal and race modes. It covers scoped multirow
 updates, unmatched values, empty and NULL text, literal special characters,
 Unicode character boundaries, revision increments, all three plan binding
 sources, and rollback with no partial result after a later statement fails.
+
+Explicit NULL acceptance exercises all eight scalar types, local and imported
+targets, unchanged ordinary assignment JSON and distinct NULL/empty digests:
+
+```powershell
+go test ./postgres/compiler -run '^(TestCompileQueriesExplicitNullAssignments|TestNullAssignmentsTypesImportsAndOperations|TestNullAssignmentsRejectIgnoredAndRequiredValues|TestNullAssignmentJSONAndDigest|TestGeneratedNullAssignmentsBuildFromSource|TestGeneratedNullAssignmentsRejectInvalidSource)$' -count=1
+go test ./cmd/plystra-data-compiler -run '^TestCompilerCommandValidatesNullAssignments$' -count=1
+```
+
+`TestGeneratedNullAssignmentsPostgres` uses the same integration environment
+and runs a generated public Resource consumer in normal and race modes. It
+verifies explicit NULL versus omitted defaults and present zero/empty values
+for all eight scalars, UPDATE clearing, nullable RETURNING, upsert insert and
+conflict paths, affected counts and atomic-plan rollback without partial output.
 
 The imported-plan fixture stages authored Go sources, validates framed analysis
 and emission, and builds both generated providers:

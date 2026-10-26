@@ -411,7 +411,7 @@ func compileUpdate(owner, tableMember SchemaMember, table declaration.Table, que
 			values[index] = name + " = " + name + " + 1"
 			continue
 		}
-		value, err := queryValueSQL(table, assignment.Column, assignment.Value, parameters)
+		value, err := assignmentValueSQL(table, assignment, parameters)
 		if err != nil {
 			return "", err
 		}
@@ -843,13 +843,24 @@ func assignmentSQL(table declaration.Table, assignments []declaration.Assignment
 			return "", "", fmt.Errorf("assignment column %s is not present", assignment.Column)
 		}
 		columns[index] = quoteIdentifier(assignment.Column)
-		value, err := queryValueSQL(table, assignment.Column, assignment.Value, parameters)
+		value, err := assignmentValueSQL(table, assignment, parameters)
 		if err != nil {
 			return "", "", err
 		}
 		values[index] = value
 	}
 	return strings.Join(columns, ", "), strings.Join(values, ", "), nil
+}
+
+func assignmentValueSQL(table declaration.Table, assignment declaration.Assignment, parameters map[string]queryParameter) (string, error) {
+	if assignment.SetNull {
+		column, exists := columnByID(table, assignment.Column)
+		if !exists || !column.Nullable {
+			return "", fmt.Errorf("NULL assignment %s requires a nullable column", assignment.Column)
+		}
+		return "NULL", nil
+	}
+	return queryValueSQL(table, assignment.Column, assignment.Value, parameters)
 }
 
 func queryValueSQL(table declaration.Table, column string, value declaration.Value, parameters map[string]queryParameter) (string, error) {

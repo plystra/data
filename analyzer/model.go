@@ -317,6 +317,12 @@ func (d modelDecoder) assignments(value ast.Expr) ([]declaration.Assignment, err
 				return nil, err
 			}
 		}
+		if field, ok := fields["SetNull"]; ok {
+			assignment.SetNull, err = d.bool(field)
+			if err != nil {
+				return nil, err
+			}
+		}
 		if field, ok := fields["Increment"]; ok {
 			assignment.Increment, err = d.bool(field)
 			if err != nil {

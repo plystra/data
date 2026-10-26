@@ -81,6 +81,11 @@ func analyzeTextPrefix(t *testing.T, from, to string) (string, protocol.AnalyzeR
 
 func analyzeImportedQueryFixture(t *testing.T, fixture, modulePath, from, to string) (string, protocol.AnalyzeRequest, protocol.AnalyzeResponse) {
 	t.Helper()
+	return analyzeQuerySourceFixture(t, filepath.Join("testdata", fixture), fixture, modulePath, from, to)
+}
+
+func analyzeQuerySourceFixture(t *testing.T, fixtureDirectory, requestID, modulePath, from, to string) (string, protocol.AnalyzeRequest, protocol.AnalyzeResponse) {
+	t.Helper()
 	directory := t.TempDir()
 	repository, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
@@ -90,7 +95,7 @@ func analyzeImportedQueryFixture(t *testing.T, fixture, modulePath, from, to str
 	writeAggregateFile(t, directory, "plystra.yaml", []byte("project: "+filepath.Base(modulePath)+"\n"))
 	changed := false
 	for _, file := range []struct{ source, target string }{{"contract.go.txt", "contract/contract.go"}, {"members.go.txt", "model/members.go"}} {
-		source, err := os.ReadFile(filepath.Join("testdata", fixture, file.source))
+		source, err := os.ReadFile(filepath.Join(fixtureDirectory, file.source))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -110,7 +115,7 @@ func analyzeImportedQueryFixture(t *testing.T, fixture, modulePath, from, to str
 		t.Fatal(err)
 	}
 	request := protocol.AnalyzeRequest{
-		Schema: protocol.AnalyzeSchema, Phase: protocol.AnalyzePhase, RequestID: fixture,
+		Schema: protocol.AnalyzeSchema, Phase: protocol.AnalyzePhase, RequestID: requestID,
 		Compiler: protocol.CompilerIdentity{
 			ModulePath: protocol.ModulePath, ModuleVersion: "v0.0.0-test", ModuleChecksum: "h1:" + base64.StdEncoding.EncodeToString(make([]byte, 32)),
 			ManifestDigest: "sha256:" + strings.Repeat("2", 64), CommandImportPath: protocol.CommandImportPath,
