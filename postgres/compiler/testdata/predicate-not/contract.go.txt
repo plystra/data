@@ -5,6 +5,10 @@ import "context"
 //plystra:resource tree.access/v1
 type Resource interface {
 	Exclude(context.Context, Filter) ([]Row, error)
+	ExcludePrefix(context.Context, Filter) ([]Row, error)
+	ExcludeSuffix(context.Context, Filter) ([]Row, error)
+	NotBoth(context.Context, Edges) ([]Row, error)
+	NotJoinedBoth(context.Context, Edges) ([]Row, error)
 	Search(context.Context, Page) ([]Row, error)
 	Joined(context.Context, Filter) ([]Row, error)
 	Present(context.Context, Scope) ([]Row, error)
@@ -20,6 +24,11 @@ type Filter struct {
 	Space  string
 	Needle string
 }
+type Edges struct {
+	Space  string
+	Prefix string
+	Suffix string
+}
 type Page struct {
 	Space    string
 	Needle   string
@@ -28,11 +37,12 @@ type Page struct {
 	PageSize int64
 }
 type Change struct {
-	Space  string
-	ID     int64
-	Needle string
-	Path   string
-	Guard  string
+	Space   string
+	ID      int64
+	GuardID int64
+	Needle  string
+	Path    string
+	Guard   string
 }
 type Rename struct {
 	Space  string

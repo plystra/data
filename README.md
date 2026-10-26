@@ -1115,10 +1115,16 @@ go test ./postgres/compiler ./cmd/plystra-data-compiler -run '^(TestCompileQueri
 
 `TestGeneratedNotPostgres` uses the same integration environment and runs its
 named consumer normally and with race instrumentation. It verifies negated
-text and null filters, double negation, nested OR before cursor pagination,
-literal special characters and Unicode values, imported LEFT JOIN NULLs,
-scoped mutation counts and rollback without partial output after a failed
-negated guard. Domain protocol behavior remains separate acceptance work.
+contains, prefix, suffix and null filters, double negation, nested AND truth
+combinations and OR before cursor pagination, literal special characters and
+Unicode values, and imported LEFT JOIN NULLs. Empty text remains present while
+negating a predicate on NULL retains UNKNOWN. Joined controls also retain the
+NULL row when `NOT(UNKNOWN AND FALSE)` is TRUE and reject it when the combined
+condition remains UNKNOWN. A plan writes one row and checks
+another existing NULL row: that UNKNOWN guard returns no partial output and
+rolls back the write, as does a FALSE guard on the changed row. The corresponding
+TRUE guard commits. Scoped mutation counts also pass. Domain protocol behavior
+remains separate acceptance work.
 
 Text-suffix acceptance reuses real authored text-query sources, stages the
 suffix variant, validates framed analysis/emission and builds the provider:

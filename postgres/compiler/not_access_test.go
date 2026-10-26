@@ -27,8 +27,8 @@ func TestGeneratedNotBuildsFromSource(t *testing.T) {
 			}
 		}
 	}
-	if queries != 8 {
-		t.Fatalf("query artifacts = %d, want 8", queries)
+	if queries != 12 {
+		t.Fatalf("query artifacts = %d, want 12", queries)
 	}
 	writeAggregateArtifacts(t, directory, emitted)
 	runAccessFixture(t, directory, "build", "-mod=mod", "./dataaccess/...")

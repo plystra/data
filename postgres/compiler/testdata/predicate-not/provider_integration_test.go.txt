@@ -44,7 +44,7 @@ func TestGeneratedNot(t *testing.T) {
 		t.Fatal(err)
 	}
 	var resource contract.Resource = provider
-	assertIDs := func(rows []contract.Row, err error, want ...int64) {
+	assertIDs := func(t *testing.T, rows []contract.Row, err error, want ...int64) {
 		t.Helper()
 		ids := make([]int64, len(rows))
 		for i, row := range rows {
@@ -66,22 +66,76 @@ func TestGeneratedNot(t *testing.T) {
 		{"\u00e9", []int64{1, 2, 3, 4, 5, 7, 8, 9, 10, 13, 14, 15}},
 	} {
 		rows, err := resource.Exclude(ctx, contract.Filter{Space: "a", Needle: test.needle})
-		assertIDs(rows, err, test.ids...)
+		assertIDs(t, rows, err, test.ids...)
 		for _, row := range rows {
 			if row.Path == nil {
 				t.Fatal("NOT UNKNOWN became TRUE")
 			}
 		}
 	}
+	for _, test := range []struct {
+		name   string
+		call   func(context.Context, contract.Filter) ([]contract.Row, error)
+		needle string
+		ids    []int64
+	}{
+		{"prefix", resource.ExcludePrefix, "/root", []int64{4, 7, 8, 9, 10, 12, 13, 14, 15}},
+		{"empty prefix", resource.ExcludePrefix, "", nil},
+		{"absent prefix", resource.ExcludePrefix, "absent", all},
+		{"literal prefix", resource.ExcludePrefix, "100%_\\'", []int64{1, 2, 3, 4, 5, 8, 9, 10, 12, 13, 14, 15}},
+		{"unicode prefix", resource.ExcludePrefix, "\u00e9", []int64{1, 2, 3, 4, 5, 7, 8, 9, 10, 13, 14, 15}},
+		{"suffix", resource.ExcludeSuffix, "child", []int64{1, 3, 4, 5, 9, 10, 12, 13, 14, 15}},
+		{"empty suffix", resource.ExcludeSuffix, "", nil},
+		{"absent suffix", resource.ExcludeSuffix, "absent", all},
+		{"literal suffix", resource.ExcludeSuffix, "\\tail", []int64{1, 2, 3, 4, 5, 7, 8, 9, 10, 12, 13, 15}},
+		{"special suffix", resource.ExcludeSuffix, "%_\\'child", []int64{1, 2, 3, 4, 5, 8, 9, 10, 12, 13, 14, 15}},
+		{"unicode suffix", resource.ExcludeSuffix, "/\u4e00", []int64{1, 2, 3, 4, 5, 7, 8, 10, 12, 13, 14, 15}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			rows, err := test.call(ctx, contract.Filter{Space: "a", Needle: test.needle})
+			assertIDs(t, rows, err, test.ids...)
+		})
+	}
+	for _, test := range []struct {
+		prefix, suffix string
+		ids            []int64
+	}{
+		{"/root", "child", []int64{1, 3, 4, 5, 7, 8, 9, 10, 12, 13, 14, 15}},
+		{"", "child", []int64{1, 3, 4, 5, 9, 10, 12, 13, 14, 15}},
+		{"/root", "", []int64{4, 7, 8, 9, 10, 12, 13, 14, 15}},
+		{"", "", nil},
+		{"absent", "absent", all},
+	} {
+		rows, err := resource.NotBoth(ctx, contract.Edges{Space: "a", Prefix: test.prefix, Suffix: test.suffix})
+		assertIDs(t, rows, err, test.ids...)
+	}
 	rows, err := resource.Present(ctx, contract.Scope{Space: "a"})
-	assertIDs(rows, err, all...)
+	for _, test := range []struct {
+		prefix, suffix string
+		ids            []int64
+	}{
+		{"/root", "tag", []int64{4, 7, 8, 9, 10, 11, 12, 13, 14, 15}},
+		{"", "tag", []int64{11}},
+		{"", "", nil},
+		{"/root", "", []int64{4, 7, 8, 9, 10, 12, 13, 14, 15}},
+		{"absent", "tag", []int64{1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15}},
+	} {
+		rows, err := resource.NotJoinedBoth(ctx, contract.Edges{Space: "a", Prefix: test.prefix, Suffix: test.suffix})
+		assertIDs(t, rows, err, test.ids...)
+		for _, row := range rows {
+			if row.ID == 11 && row.Path != nil {
+				t.Fatal("NOT(UNKNOWN AND FALSE) lost its nullable row")
+			}
+		}
+	}
+	assertIDs(t, rows, err, all...)
 	if rows[8].Path == nil || *rows[8].Path != "" {
 		t.Fatal("negated null check lost empty text")
 	}
 	rows, err = resource.Double(ctx, contract.Filter{Space: "a", Needle: "child"})
-	assertIDs(rows, err, 2, 3, 7, 8)
+	assertIDs(t, rows, err, 2, 3, 7, 8)
 	rows, err = resource.Double(ctx, contract.Filter{Space: "a", Needle: ""})
-	assertIDs(rows, err, all...)
+	assertIDs(t, rows, err, all...)
 	for _, page := range []struct {
 		after int64
 		ids   []int64
@@ -89,26 +143,38 @@ func TestGeneratedNot(t *testing.T) {
 		{0, []int64{1, 5}}, {5, []int64{9, 10}}, {10, []int64{12, 13}}, {13, []int64{14, 15}}, {15, nil},
 	} {
 		rows, err := resource.Search(ctx, contract.Page{Space: "a", Needle: "child", Anchor: 4, After: page.after, PageSize: 2})
-		assertIDs(rows, err, page.ids...)
+		assertIDs(t, rows, err, page.ids...)
 	}
 	rows, err = resource.Joined(ctx, contract.Filter{Space: "a", Needle: "%_\\tag"})
-	assertIDs(rows, err, 3, 11)
+	assertIDs(t, rows, err, 3, 11)
 	if rows[1].Path != nil {
 		t.Fatal("joined result lost nullable output")
 	}
 	rows, err = resource.Joined(ctx, contract.Filter{Space: "a", Needle: ""})
-	assertIDs(rows, err)
-	change := contract.Change{Space: "a", ID: 15, Needle: "/root", Path: "changed@example.test", Guard: "changed"}
+	assertIDs(t, rows, err)
+	change := contract.Change{Space: "a", ID: 15, Needle: "/root", Path: "changed@example.test"}
+	for _, test := range []struct {
+		name, guard string
+		guardID     int64
+	}{
+		{"false guard", "changed", 15},
+		{"unknown guard", "absent", 11},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			change.GuardID, change.Guard = test.guardID, test.guard
+			result, err := resource.UpdateAndCheck(ctx, change)
+			var failed *database.StatementError
+			if !errors.Is(err, database.ErrNotFound) || !errors.As(err, &failed) || failed.StatementID != "check" || !reflect.DeepEqual(result, contract.Row{}) {
+				t.Fatalf("failed negated guard published output or lost identity: %#v, %v", result, err)
+			}
+			result, err = resource.Check(ctx, contract.Check{Space: "a", ID: 15, Guard: "changed"})
+			if err != nil || result.Path == nil || *result.Path != "' OR TRUE --/x" {
+				t.Fatalf("failed guard did not roll back: %#v, %v", result, err)
+			}
+		})
+	}
+	change.GuardID, change.Guard = 15, "absent"
 	result, err := resource.UpdateAndCheck(ctx, change)
-	if !errors.Is(err, database.ErrNotFound) || !reflect.DeepEqual(result, contract.Row{}) {
-		t.Fatalf("failed negated guard published output: %#v, %v", result, err)
-	}
-	result, err = resource.Check(ctx, contract.Check{Space: "a", ID: 15, Guard: "changed"})
-	if err != nil || result.Path == nil || *result.Path != "' OR TRUE --/x" {
-		t.Fatalf("failed guard did not roll back: %#v, %v", result, err)
-	}
-	change.Guard = "absent"
-	result, err = resource.UpdateAndCheck(ctx, change)
 	if err != nil || result.ID != 15 || result.Path == nil || *result.Path != change.Path {
 		t.Fatalf("negated plan result: %#v, %v", result, err)
 	}
@@ -130,11 +196,11 @@ func TestGeneratedNot(t *testing.T) {
 		t.Fatalf("negated delete = %d: %v", n, err)
 	}
 	rows, err = resource.Present(ctx, contract.Scope{Space: "a"})
-	assertIDs(rows, err, 1, 2, 3, 5)
+	assertIDs(t, rows, err, 1, 2, 3, 5)
 	rows, err = resource.Double(ctx, contract.Filter{Space: "b", Needle: "child"})
-	assertIDs(rows, err, 6)
+	assertIDs(t, rows, err, 6)
 	rows, err = resource.Joined(ctx, contract.Filter{Space: "a", Needle: "absent"})
-	assertIDs(rows, err, 2, 3, 11)
+	assertIDs(t, rows, err, 2, 3, 11)
 	if rows[2].Path != nil {
 		t.Fatal("NULL row changed or was deleted by negation")
 	}
