@@ -182,7 +182,7 @@ func TestEmitTypedAccessProviderAndTamperValidation(t *testing.T) {
 	}
 }
 
-func TestEmitRejectsUnsupportedAccessResourceWithoutPartialArtifacts(t *testing.T) {
+func TestEmitSupportsReturningDeleteAccessResource(t *testing.T) {
 	request := typedAccessEmitRequest(t)
 	root := &request.Analyze.Roots[0]
 	query := &root.Model.Queries[0]
@@ -193,8 +193,31 @@ func TestEmitRejectsUnsupportedAccessResourceWithoutPartialArtifacts(t *testing.
 	request.AnalyzeDigest = request.Analyze.Digest
 	refreshEmitDigest(t, &request)
 	response := protocol.HandleEmit(request)
+	if response.Status != protocol.StatusSucceeded || len(response.Diagnostics) != 0 {
+		t.Fatalf("supported DELETE RETURNING rejected: %v", response.Diagnostics)
+	}
+	if err := protocol.ValidateEmitResponse(request, response); err != nil {
+		t.Fatal(err)
+	}
+	hasProvider, hasQuery := false, false
+	for _, artifact := range response.Output.Artifacts {
+		hasProvider = hasProvider || strings.HasSuffix(artifact.Path, "/provider.go")
+		hasQuery = hasQuery || (artifact.Query != nil && artifact.Query.Operation == declaration.OperationDelete && strings.Contains(string(artifact.Bytes), "RETURNING"))
+	}
+	if !hasProvider || !hasQuery {
+		t.Fatalf("DELETE RETURNING artifacts incomplete: provider=%t query=%t", hasProvider, hasQuery)
+	}
+}
+
+func TestEmitRejectsIncompleteAccessResourceWithoutPartialArtifacts(t *testing.T) {
+	request := typedAccessEmitRequest(t)
+	request.Analyze.Roots[0].QueryMethods = nil
+	request.Analyze.Digest, _ = analyzer.ResultDigest(request.Analyze.Roots, nil, false)
+	request.AnalyzeDigest = request.Analyze.Digest
+	refreshEmitDigest(t, &request)
+	response := protocol.HandleEmit(request)
 	if response.Status != protocol.StatusRejected || len(response.Output.Artifacts) != 0 || len(response.Diagnostics) != 1 || response.Diagnostics[0].Code != analyzer.CodeEmitBackend {
-		t.Fatalf("partial unsupported provider: %#v", response)
+		t.Fatalf("incomplete provider: status=%s artifacts=%d diagnostics=%v", response.Status, len(response.Output.Artifacts), response.Diagnostics)
 	}
 }
 

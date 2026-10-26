@@ -104,11 +104,26 @@ func TestGeneratedMutationProviderPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	var resource contract.Resource = provider
-	request := contract.Request{Key: 1, Text: "initial", Active: true, Token: []byte{}, Score: 1.5}
+	request := contract.Request{Key: 1, Text: "initial", Active: true, Token: []byte{}, Score: 1.5,
+		Quota: ^uint64(0), Identity: [16]byte{0: 1, 15: 255}, Occurred: time.Unix(123, 456789).In(time.FixedZone("offset", 3600))}
+	assertScalars := func(row contract.Row, optional bool) {
+		t.Helper()
+		if row.Quota != request.Quota || row.Identity != request.Identity || !row.Occurred.Equal(request.Occurred.Truncate(time.Microsecond)) || row.Occurred.Location() != time.UTC {
+			t.Fatalf("RETURNING scalar values changed: %#v", row)
+		}
+		if optional {
+			if row.OptionalQuota == nil || *row.OptionalQuota != request.Quota || row.OptionalIdentity == nil || *row.OptionalIdentity != request.Identity || row.OptionalOccurred == nil || !row.OptionalOccurred.Equal(row.Occurred) || row.OptionalOccurred.Location() != time.UTC {
+				t.Fatalf("nullable RETURNING values changed: %#v", row)
+			}
+		} else if row.OptionalQuota != nil || row.OptionalIdentity != nil || row.OptionalOccurred != nil {
+			t.Fatalf("SQL NULL became a present scalar: %#v", row)
+		}
+	}
 	row, err := resource.InsertOne(ctx, request)
 	if err != nil || row.Key != 1 || row.Text != "initial" || !row.Active || row.Score != 1.5 || row.Token == nil || len(row.Token) != 0 || row.OptionalKey != nil || row.OptionalToken != nil {
 		t.Fatalf("INSERT RETURNING codecs = %#v, %v", row, err)
 	}
+	assertScalars(row, false)
 	if row, err := resource.InsertOne(ctx, request); row.Key != 0 || !errors.Is(err, database.ErrConflict) {
 		t.Fatal("duplicate insert lost conflict or exposed output", err)
 	}
@@ -138,6 +153,7 @@ func TestGeneratedMutationProviderPostgres(t *testing.T) {
 	if err != nil || row.Key != 4 || row.Text != "updated" || row.OptionalKey == nil || *row.OptionalKey != 3 || row.OptionalText == nil || *row.OptionalText != "updated" || row.OptionalActive == nil || !*row.OptionalActive || row.OptionalScore == nil || *row.OptionalScore != 1.5 || row.OptionalToken == nil || *row.OptionalToken == nil || len(*row.OptionalToken) != 0 {
 		t.Fatalf("UPDATE RETURNING codecs = %#v, %v", row, err)
 	}
+	assertScalars(row, true)
 	request.Key = 4
 	if row, err := resource.UpdateOptional(ctx, request); err != nil || row != nil {
 		t.Fatal("UPDATE optional empty", row, err)
@@ -183,12 +199,18 @@ func TestGeneratedMutationProviderPostgres(t *testing.T) {
 	assertStored("counted", 4)
 	if row, err := resource.DeleteOne(ctx, contract.Filter{Key: 3}); err != nil || row.Key != 4 || row.Text != "counted" {
 		t.Fatal("DELETE required", row, err)
+	} else {
+		assertScalars(row, true)
 	}
 	if row, err := resource.DeleteOptional(ctx, contract.Filter{Key: 2}); err != nil || row == nil || row.Key != 3 {
 		t.Fatal("DELETE optional", row, err)
 	}
 	if rows, err := resource.DeleteMany(ctx, contract.Filter{}); err != nil || len(rows) != 2 {
 		t.Fatal("DELETE many", rows, err)
+	} else {
+		for _, row := range rows {
+			assertScalars(row, true)
+		}
 	}
 	if row, err := resource.DeleteOptional(ctx, contract.Filter{}); err != nil || row != nil {
 		t.Fatal("DELETE optional empty", row, err)
@@ -208,9 +230,18 @@ func TestGeneratedMutationProviderPostgres(t *testing.T) {
 	if count, err := resource.DeleteCount(ctx, contract.Filter{}); err != nil || count != 2 {
 		t.Fatal("DELETE affected count", count, err)
 	}
-	if _, err := resource.InsertOne(ctx, request); err != nil {
+	request.Quota, request.Identity, request.Occurred = 0, [16]byte{}, time.Time{}
+	row, err = resource.InsertOne(ctx, request)
+	if err != nil {
 		t.Fatal(err)
 	}
+	assertScalars(row, false)
+	request.Key = 0
+	row, err = resource.UpdateOne(ctx, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertScalars(row, true)
 	if count, err := resource.Clear(ctx, contract.Empty{}); err != nil || count != 1 {
 		t.Fatal("parameter-free DELETE affected count", count, err)
 	}

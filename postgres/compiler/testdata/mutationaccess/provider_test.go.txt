@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"example.com/mutationfixture/contract"
 	access "example.com/mutationfixture/providers/accounts.user/v1"
@@ -31,7 +32,9 @@ func (r *recorder) Exec(ctx context.Context, plan database.Plan) (database.Resul
 func values() []database.Value {
 	// RETURNING order deliberately differs from the sorted result IDs.
 	return []database.Value{
+		database.TimestampArgument(time.Time{}), database.UUIDArgument([16]byte{}), database.Uint64Argument(0),
 		database.Float64Argument(2.5), database.BytesArgument([]byte("optional")), database.BoolArgument(false), database.StringArgument(""), database.Int64Argument(0),
+		database.TimestampArgument(time.Unix(123, 456000)), database.UUIDArgument([16]byte{0: 1, 15: 255}), database.Uint64Argument(math.MaxUint64),
 		database.Float64Argument(1.5), database.BytesArgument([]byte("token")), database.BoolArgument(true), database.StringArgument("text"), database.Int64Argument(7),
 	}
 }
@@ -39,7 +42,8 @@ func values() []database.Value {
 func TestGeneratedMutationProviderContract(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	request := contract.Request{Key: 7, Text: "text", Active: true, Token: []byte("token"), Score: 1.5}
+	request := contract.Request{Key: 7, Text: "text", Active: true, Token: []byte("token"), Score: 1.5,
+		Quota: math.MaxUint64, Identity: [16]byte{0: 1, 15: 255}, Occurred: time.Unix(123, 456789).In(time.FixedZone("offset", 3600))}
 	backend := &recorder{}
 	provider, err := access.New(backend)
 	if err != nil {
@@ -72,15 +76,21 @@ func TestGeneratedMutationProviderContract(t *testing.T) {
 			if row.Key != 7 || row.Text != "text" || !row.Active || row.Score != 1.5 || string(row.Token) != "token" || row.OptionalKey == nil || *row.OptionalKey != 0 || row.OptionalText == nil || *row.OptionalText != "" || row.OptionalActive == nil || *row.OptionalActive || row.OptionalToken == nil || string(*row.OptionalToken) != "optional" || row.OptionalScore == nil || *row.OptionalScore != 2.5 {
 				t.Fatalf("wrong RETURNING field mapping: %#v", row)
 			}
+			if row.Quota != request.Quota || row.OptionalQuota == nil || *row.OptionalQuota != 0 || row.Identity != request.Identity || row.OptionalIdentity == nil || *row.OptionalIdentity != [16]byte{} {
+				t.Fatalf("uint64 or UUID RETURNING lost value or presence: %#v", row)
+			}
+			if !row.Occurred.Equal(request.Occurred.Truncate(time.Microsecond)) || row.Occurred.Location() != time.UTC || row.OptionalOccurred == nil || !row.OptionalOccurred.IsZero() {
+				t.Fatalf("timestamp RETURNING lost instant or presence: %#v", row)
+			}
 			if backend.ctx != ctx || backend.plan.Validate() != nil || len(backend.plan.Statements) != 1 {
 				t.Fatal("lost context or invalid plan")
 			}
 			statement := backend.plan.Statements[0]
 			args := []database.Argument{database.Int64Argument(7)}
 			if method.operation != "DELETE" {
-				args = []database.Argument{database.StringArgument("text"), database.BoolArgument(true), database.BytesArgument([]byte("token")), database.Float64Argument(1.5), database.Int64Argument(7)}
+				args = []database.Argument{database.StringArgument("text"), database.BoolArgument(true), database.BytesArgument([]byte("token")), database.Float64Argument(1.5), database.Uint64Argument(request.Quota), database.UUIDArgument(request.Identity), database.TimestampArgument(request.Occurred), database.Int64Argument(7)}
 			}
-			if !reflect.DeepEqual(statement.Args, args) || statement.Cardinality != method.cardinality || !statement.ReturnsRows || statement.Affected != (database.AffectedRows{}) || len(statement.ResultColumns) != 10 || !statement.ResultColumns[0].Nullable || statement.ResultColumns[9].Kind != database.ValueInt64 || !strings.Contains(statement.SQL, method.operation+" ") || !strings.Contains(statement.SQL, "RETURNING") || !strings.Contains(statement.SQL, `"optional-score" AS "out-optional-score"`) {
+			if !reflect.DeepEqual(statement.Args, args) || statement.Cardinality != method.cardinality || !statement.ReturnsRows || statement.Affected != (database.AffectedRows{}) || len(statement.ResultColumns) != 16 || !statement.ResultColumns[0].Nullable || statement.ResultColumns[15].Kind != database.ValueInt64 || !strings.Contains(statement.SQL, method.operation+" ") || !strings.Contains(statement.SQL, "RETURNING") || !strings.Contains(statement.SQL, `"optional-score" AS "out-optional-score"`) {
 				t.Fatalf("wrong mutation plan: %#v", statement)
 			}
 			if method.operation != "DELETE" {
@@ -90,13 +100,13 @@ func TestGeneratedMutationProviderContract(t *testing.T) {
 				}
 				request.Token[0] = 't'
 			}
-			backend.result.Statements[0].Rows[0][6].Bytes[0] = 'X'
-			backend.result.Statements[0].Rows[0][1].Bytes[0] = 'X'
+			backend.result.Statements[0].Rows[0][12].Bytes[0] = 'X'
+			backend.result.Statements[0].Rows[0][4].Bytes[0] = 'X'
 			if string(row.Token) != "token" || string(*row.OptionalToken) != "optional" {
 				t.Fatal("RETURNING bytes aliased backend storage")
 			}
 			nulls := values()
-			for index := range 5 {
+			for index := range 8 {
 				nulls[index] = database.NullArgument()
 			}
 			backend.result.Statements[0].Rows = [][]database.Value{nulls}
@@ -105,7 +115,7 @@ func TestGeneratedMutationProviderContract(t *testing.T) {
 				t.Fatal(err)
 			}
 			row = asRow(t, output)
-			if row.OptionalKey != nil || row.OptionalText != nil || row.OptionalActive != nil || row.OptionalToken != nil || row.OptionalScore != nil {
+			if row.OptionalKey != nil || row.OptionalText != nil || row.OptionalActive != nil || row.OptionalToken != nil || row.OptionalScore != nil || row.OptionalQuota != nil || row.OptionalIdentity != nil || row.OptionalOccurred != nil {
 				t.Fatal("SQL NULL became a non-null pointer")
 			}
 			backend.result.Statements[0].Rows = nil
@@ -130,7 +140,7 @@ func TestGeneratedMutationProviderContract(t *testing.T) {
 				assertZeroError(t, output, err, database.ErrBackend)
 			}
 			malformed := []database.Result{{}, {Statements: []database.StatementResult{{}, {}}}, {Statements: []database.StatementResult{{Rows: [][]database.Value{values()}, AffectedRows: 1}}}, {Statements: []database.StatementResult{{Rows: [][]database.Value{{database.Int64Argument(1)}}}}}}
-			for index := range 10 {
+			for index := range len(values()) {
 				bad := values()
 				bad[index] = database.Argument{Kind: "unknown"}
 				rows := [][]database.Value{bad}
@@ -138,7 +148,7 @@ func TestGeneratedMutationProviderContract(t *testing.T) {
 					rows = append([][]database.Value{values()}, rows...)
 				}
 				malformed = append(malformed, database.Result{Statements: []database.StatementResult{{Rows: rows}}})
-				if index >= 5 {
+				if index >= 8 {
 					nulls := append([]database.Value(nil), bad...)
 					nulls[index] = database.NullArgument()
 					rows = [][]database.Value{nulls}
@@ -189,7 +199,7 @@ func TestGeneratedMutationProviderContract(t *testing.T) {
 				wantArgs := []database.Argument{database.Int64Argument(7)}
 				switch method.name {
 				case "InsertCount", "UpdateCount":
-					wantArgs = []database.Argument{database.StringArgument("text"), database.BoolArgument(true), database.BytesArgument([]byte("token")), database.Float64Argument(1.5), database.Int64Argument(7)}
+					wantArgs = []database.Argument{database.StringArgument("text"), database.BoolArgument(true), database.BytesArgument([]byte("token")), database.Float64Argument(1.5), database.Uint64Argument(request.Quota), database.UUIDArgument(request.Identity), database.TimestampArgument(request.Occurred), database.Int64Argument(7)}
 				case "Clear":
 					wantArgs = []database.Argument{}
 				}

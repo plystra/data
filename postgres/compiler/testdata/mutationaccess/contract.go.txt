@@ -1,6 +1,9 @@
 package contract
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 type Resource interface {
 	InsertOne(context.Context, Request) (Row, error)
@@ -21,21 +24,30 @@ type Resource interface {
 type Empty struct{}
 type Filter struct{ Key int64 }
 type Request struct {
-	Key    int64
-	Text   string
-	Active bool
-	Token  []byte
-	Score  float64
+	Key      int64
+	Text     string
+	Active   bool
+	Token    []byte
+	Score    float64
+	Quota    uint64
+	Identity [16]byte
+	Occurred time.Time
 }
 type Row struct {
-	Key            int64
-	Text           string
-	Active         bool
-	Token          []byte
-	Score          float64
-	OptionalKey    *int64
-	OptionalText   *string
-	OptionalActive *bool
-	OptionalToken  *[]byte
-	OptionalScore  *float64
+	Key              int64
+	Text             string
+	Active           bool
+	Token            []byte
+	Score            float64
+	Quota            uint64
+	Identity         [16]byte
+	Occurred         time.Time
+	OptionalKey      *int64
+	OptionalText     *string
+	OptionalActive   *bool
+	OptionalToken    *[]byte
+	OptionalScore    *float64
+	OptionalQuota    *uint64
+	OptionalIdentity *[16]byte
+	OptionalOccurred *time.Time
 }

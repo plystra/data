@@ -762,3 +762,18 @@ The module path is `github.com/plystra/data`.
 Use ordinary Go Module resolution with `GOWORK=off` when validating this
 repository. Keep Data validation and release state independent from the local
 `core-workspace/go.work` convenience workspace.
+
+Generated SELECT, mutation and atomic-plan consumer checks compile the emitted
+provider and call its public Resource contract in normal and race modes:
+
+```powershell
+go test ./postgres/compiler -run '^(TestCompileAccessProvidersGeneratedPublicContract|TestCompileMutationAccessProvidersPublicContract|TestCompilePlanAccessProvidersPublicContract)$' -count=1
+```
+
+The corresponding `PostgresIntegration` tests execute the generated providers
+against the disposable database configured by `PLYSTRA_TEST_DATABASE_URL`, with
+`PLYSTRA_RUN_POSTGRES_INTEGRATION=1` and `-tags=integration`. They also run named
+normal and race consumer checks. Mutation coverage includes all eight scalars,
+nullable results, every result cardinality, affected-row counts, conflict/no-row
+outcomes and rollback after cardinality failure. These checks run only the
+selected consumer tests and never invoke the full local suite.
