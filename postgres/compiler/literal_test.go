@@ -58,6 +58,48 @@ func TestCompileRejectsMixedStaticLiteralPayloads(t *testing.T) {
 	}
 }
 
+func TestCompileValidatesDefaultScalarTypes(t *testing.T) {
+	for _, value := range []declaration.Value{
+		declaration.Bool(false), declaration.Bytes(""), declaration.Float64(0), declaration.Int64(0), declaration.Uint64(0),
+		declaration.String(""), declaration.UUID("00000000-0000-0000-0000-000000000000"), declaration.Timestamp("0001-01-01T00:00:00Z"),
+	} {
+		for _, location := range []string{"current", "snapshot", "added column"} {
+			for _, valid := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/%s/valid=%t", value.Kind, location, valid), func(t *testing.T) {
+					columnType := value.Kind
+					if !valid {
+						columnType = declaration.TypeString
+						if value.Kind == columnType {
+							columnType = declaration.TypeInt64
+						}
+					}
+					table := declaration.Table{ID: "records", Columns: []declaration.Column{{ID: "value", Type: columnType, Default: value}}}
+					member := compiler.SchemaMember{MemberID: "defaults.records/v1", Resource: "database.primary", Model: declaration.Model{Namespace: "defaults", Tables: []declaration.Table{table}}}
+					if location == "current" {
+						artifact, err := compiler.CompileSchema([]compiler.SchemaMember{member})
+						if valid && (err != nil || artifact.SQL == "") || !valid && (!errors.Is(err, compiler.ErrSchemaCompilation) || artifact != (compiler.SchemaArtifact{})) {
+							t.Fatalf("schema default type validation: %#v, %v", artifact, err)
+						}
+						return
+					}
+					operation := declaration.MigrationOperation{Kind: declaration.MigrationCreateTable, Table: declaration.Ref{Symbol: "records"}}
+					if location == "added column" {
+						operation.Kind = declaration.MigrationAddColumn
+						operation.Column = declaration.Column{ID: "extra", Type: columnType, Default: value}
+						table.Columns[0].Default = declaration.Value{}
+					}
+					member.Model.Tables = nil
+					member.Model.Migrations = []declaration.Migration{{ID: "initial", Version: 1, Snapshot: []declaration.MigrationSchema{{Namespace: "defaults", Tables: []declaration.Table{table}}}, Operations: []declaration.MigrationOperation{operation}}}
+					artifacts, err := compiler.CompileMigrations([]compiler.SchemaMember{member}, "compiler/defaults", compiler.MigrationHistory{})
+					if valid && (err != nil || len(artifacts) != 1) || !valid && (!errors.Is(err, compiler.ErrSchemaCompilation) || len(artifacts) != 0) {
+						t.Fatalf("migration default type validation: %#v, %v", artifacts, err)
+					}
+				})
+			}
+		}
+	}
+}
+
 func TestCompileMigrationsRetainsHistoricalMixedLiteral(t *testing.T) {
 	member, history := literalHistoryFixture(t)
 	if artifacts, err := compiler.CompileMigrations([]compiler.SchemaMember{member}, "compiler/new", compiler.MigrationHistory{}); !errors.Is(err, compiler.ErrSchemaCompilation) || len(artifacts) != 0 {

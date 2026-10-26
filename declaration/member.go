@@ -33,7 +33,7 @@ var (
 	ErrLimit         = errors.New("Data declaration limit exceeded")
 	ErrUnsupported   = errors.New("unsupported Data declaration value")
 	ErrInvalidSchema = errors.New("invalid relational schema")
-	// ErrTypeMismatch identifies an assignment scalar or nullability mismatch.
+	// ErrTypeMismatch identifies a target scalar or nullability mismatch.
 	// Such normalization errors also wrap ErrInvalidSchema.
 	ErrTypeMismatch = errors.New("declaration type mismatch")
 )
@@ -675,6 +675,9 @@ func validateModel(model *Model) error {
 			if column.Default.Set {
 				if err := column.Default.ValidateLiteral(); err != nil {
 					return fmt.Errorf("table %s column %s default: %w", table.ID, column.ID, err)
+				}
+				if column.Default.Kind != column.Type {
+					return fmt.Errorf("%w: %w: table %s column %s default requires %s", ErrInvalidSchema, ErrTypeMismatch, table.ID, column.ID, column.Type)
 				}
 			}
 		}

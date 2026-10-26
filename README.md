@@ -75,6 +75,11 @@ supported; binary values continue to preserve zero bytes through the bytes codec
 Current table defaults and query literals also reject payload fields from a
 different scalar kind, invalid hexadecimal bytes, and non-finite floats during
 normalization and source analysis. Zero and empty scalar values remain present.
+Each present current-table default must also have the column's exact scalar
+kind; mismatches wrap `ErrInvalidSchema` and `ErrTypeMismatch` and produce a
+type-check diagnostic before a normalized model or digest is accepted. Frozen
+snapshot defaults retain their authored identity; fresh PostgreSQL lowering
+independently checks each emitted default against its target column type.
 `declaration.Value.ValidateLiteral` exposes the same closed-literal validation
 to programmatic callers; parameter references are not literals.
 Runtime `database.Argument` and `database.Value` JSON encode a nonzero
