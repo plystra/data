@@ -17,17 +17,23 @@ func TestGeneratedImportedPlanPostgres(t *testing.T) {
 	directory, analysis, response := analyzeImportedPlan(t, "", "", "")
 	emitted := emitAggregateAccess(t, importedPlanEmitRequest(t, analysis, response))
 	writeImportedPlanArtifacts(t, directory, emitted)
-	consumer, err := os.ReadFile("testdata/imported-plan/provider_integration_test.go.txt")
-	if err != nil {
-		t.Fatal(err)
+	for _, name := range []string{"provider_integration_test.go", "commit_loss_test.go"} {
+		consumer, err := os.ReadFile("testdata/imported-plan/" + name + ".txt")
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeAggregateFile(t, directory, "checks/"+name, consumer)
 	}
-	writeAggregateFile(t, directory, "checks/provider_integration_test.go", consumer)
 	members := importedPlanMembers(response.Output.Roots)
 	for i := range members {
 		member := &members[i]
+		var operations []declaration.MigrationOperation
+		for _, table := range member.Model.Tables {
+			operations = append(operations, declaration.MigrationOperation{Kind: declaration.MigrationCreateTable, Table: declaration.Ref{Symbol: table.ID}})
+		}
 		member.Model.Migrations = []declaration.Migration{{ID: "initial", Version: 1,
 			Snapshot:   []declaration.MigrationSchema{{Namespace: member.Model.Namespace, Tables: member.Model.Tables}},
-			Operations: []declaration.MigrationOperation{{Kind: declaration.MigrationCreateTable, Table: declaration.Ref{Symbol: "records"}}},
+			Operations: operations,
 		}}
 	}
 	artifacts, err := compiler.CompileMigrations(members, "compiler/check", compiler.MigrationHistory{})

@@ -1,0 +1,159 @@
+//go:build integration
+
+package checks_test
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net"
+	"net/url"
+	"os"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgproto3"
+)
+
+type commitLossProxy struct {
+	url       string
+	armed     atomic.Bool
+	begins    atomic.Int32
+	commits   atomic.Int32
+	committed chan error
+}
+
+// Relay real PostgreSQL responses, dropping only a successful COMMIT response.
+// Client traffic stays unchanged, including startup and cancellation packets.
+func newCommitLossProxy(t *testing.T) *commitLossProxy {
+	t.Helper()
+	target, err := url.Parse(os.Getenv("PLYSTRA_CHECK_DATABASE_URL"))
+	if err != nil {
+		t.Fatal("parse disposable database target failed")
+	}
+	address := target.Host
+	if target.Port() == "" {
+		address = net.JoinHostPort(target.Hostname(), "5432")
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	target.Host = listener.Addr().String()
+	query := target.Query()
+	// Do not let libpq-style query overrides bypass the loopback relay.
+	for _, key := range []string{"host", "hostaddr", "port", "sslnegotiation"} {
+		query.Del(key)
+	}
+	query.Set("sslmode", "disable")
+	target.RawQuery = query.Encode()
+	proxy := &commitLossProxy{url: target.String(), committed: make(chan error, 1)}
+	ctx, cancel := context.WithCancel(context.Background())
+	var connections sync.WaitGroup
+	accepted := make(chan struct{})
+	go func() {
+		defer close(accepted)
+		for {
+			downstream, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			connections.Add(1)
+			go func() {
+				defer connections.Done()
+				proxy.relay(ctx, downstream, address)
+			}()
+		}
+	}()
+	t.Cleanup(func() {
+		cancel()
+		listener.Close()
+		<-accepted
+		connections.Wait()
+	})
+	return proxy
+}
+
+func (proxy *commitLossProxy) relay(ctx context.Context, downstream net.Conn, address string) {
+	defer downstream.Close()
+	closeDownstream := context.AfterFunc(ctx, func() { downstream.Close() })
+	defer closeDownstream()
+	upstream, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "tcp", address)
+	if err != nil {
+		return
+	}
+	closeUpstream := context.AfterFunc(ctx, func() { upstream.Close() })
+	defer closeUpstream()
+	deadline := time.Now().Add(40 * time.Second)
+	downstream.SetDeadline(deadline)
+	upstream.SetDeadline(deadline)
+	copied := make(chan struct{})
+	go func() {
+		defer close(copied)
+		io.Copy(upstream, downstream)
+	}()
+	defer func() {
+		downstream.Close()
+		upstream.Close()
+		<-copied
+	}()
+	server := pgproto3.NewFrontend(upstream, upstream)
+	client := pgproto3.NewBackend(downstream, downstream)
+	withholding := false
+	for {
+		message, err := server.Receive()
+		if err != nil {
+			if withholding {
+				proxy.committed <- errors.New("real COMMIT did not reach idle readiness")
+			}
+			return
+		}
+		if complete, ok := message.(*pgproto3.CommandComplete); ok {
+			switch string(complete.CommandTag) {
+			case "BEGIN":
+				proxy.begins.Add(1)
+			case "COMMIT":
+				proxy.commits.Add(1)
+				if proxy.armed.CompareAndSwap(true, false) {
+					withholding = true
+				}
+			}
+		}
+		if withholding {
+			switch message := message.(type) {
+			case *pgproto3.ErrorResponse:
+				proxy.committed <- errors.New("server rejected withheld COMMIT")
+				return
+			case *pgproto3.ReadyForQuery:
+				if message.TxStatus != 'I' {
+					proxy.committed <- errors.New("server did not finish COMMIT")
+				} else {
+					proxy.committed <- nil
+				}
+				return
+			}
+			continue
+		}
+		client.Send(message)
+		if err := client.Flush(); err != nil {
+			return
+		}
+	}
+}
+
+func (proxy *commitLossProxy) check(t *testing.T) {
+	t.Helper()
+	select {
+	case err := <-proxy.committed:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("relay did not withhold a real successful COMMIT")
+	}
+	if proxy.begins.Load() != 1 || proxy.commits.Load() != 1 {
+		t.Fatalf("unexpected replay before reconciliation: %d BEGIN, %d COMMIT", proxy.begins.Load(), proxy.commits.Load())
+	}
+}

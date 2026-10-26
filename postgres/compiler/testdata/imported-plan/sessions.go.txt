@@ -5,6 +5,8 @@ import "context"
 //plystra:resource sessions.access/v1
 type Resource interface {
 	Create(context.Context, Request) (Row, error)
+	Get(context.Context, Key) (*Row, error)
 }
 type Request struct { ID string; AccountID int64 }
-type Row struct { ID string; Note *[]byte }
+type Key struct { ID string }
+type Row struct { ID string; AccountID int64; Note *[]byte }

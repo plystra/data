@@ -1271,10 +1271,25 @@ go test ./postgres/compiler -run '^(TestGeneratedImportedPlanBuildsFromSource|Te
 
 `TestGeneratedImportedPlanPostgres` uses the same integration configuration and
 runs named normal/race consumers. It creates an account locally, invokes a query
-owned by an imported sessions member, and binds its result into a later local
-update. Identical query/result IDs retain distinct scalar and nullable types.
-A conflicting imported insert returns no partial output and rolls back the
-earlier local insert. Source and compiler controls reject incomplete bindings,
+owned by an imported sessions member using the returned account ID, and binds
+the session result into a later local update. A final insert stores a unique
+caller operation key, caller request digest and both returned IDs in the same
+transaction. The named typed `ReadOperation` query supports reconciliation.
+Identical query/result IDs retain distinct scalar and nullable types. Conflicts
+in the imported insert or final operation receipt return no partial output and
+roll back earlier local/imported writes. Explicit valid retries can reuse the
+rolled-back IDs and operation key; an existing receipt retains its original
+digest and IDs.
+
+A loopback test relay forwards real PostgreSQL traffic and withholds one
+successful `COMMIT` response through idle readiness before closing the
+connection. Generated access returns zero output with `ErrResultUnknown` and
+the Kernel's canonical unknown-completion marker. One observed `BEGIN` and
+`COMMIT` across relay connections prove no implicit replay before reconciliation.
+A fresh direct connection then reads the committed operation, account and
+session through generated typed Resources. The relay is test-only; operation
+identity, digest calculation and resubmission policy remain domain-owned.
+Source and compiler controls reject incomplete bindings,
 invalid outputs, wrong Go fields, missing active targets and cross-Resource use;
 emit validation rejects consistently rehashed query-owner metadata changes.
 Plan metadata includes `query_member` for imported queries and omits it for local

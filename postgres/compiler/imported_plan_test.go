@@ -43,7 +43,7 @@ func TestGeneratedImportedPlanBuildsFromSource(t *testing.T) {
 		}
 		planFound = true
 		statements := artifact.Plan.Statements
-		if len(statements) != 3 || statements[0].QueryMember != "" || statements[1].QueryMember != "sessions.member/v1" || statements[1].Query != "create" || statements[2].QueryMember != "" {
+		if len(statements) != 4 || statements[0].QueryMember != "" || statements[1].QueryMember != "sessions.member/v1" || statements[1].Query != "create" || statements[2].QueryMember != "" || statements[3].QueryMember != "" || statements[3].Query != "record-operation" {
 			t.Fatalf("plan lost exact query ownership: %#v", statements)
 		}
 	}
@@ -192,6 +192,7 @@ func TestGeneratedImportedPlanRejectsInvalidSource(t *testing.T) {
 		{"missing query", "members.go.txt", `Member: "sessions.member/v1", Symbol: "create"`, `Member: "sessions.member/v1", Symbol: "missing"`, analyzer.CodeUnresolvedReference},
 		{"wrong kind", "members.go.txt", `Member: "sessions.member/v1", Symbol: "create"`, `Member: "sessions.member/v1", Symbol: "records"`, analyzer.CodeReferenceKindMismatch},
 		{"missing binding", "members.go.txt", `{Parameter: "account", FromStatement: "account", FromResult: "id"}`, ``, analyzer.CodeInvalidRootShape},
+		{"missing operation binding", "members.go.txt", `{Parameter: "key", FromParameter: "operation"}`, ``, analyzer.CodeInvalidRootShape},
 		{"wrong target type", "members.go.txt", `{Parameter: "account", FromStatement: "account", FromResult: "id"}`, `{Parameter: "account", FromParameter: "session"}`, analyzer.CodeUnresolvedReference},
 		{"nullable earlier result", "members.go.txt", `{Parameter: "session", FromStatement: "session", FromResult: "id"}`, `{Parameter: "session", FromStatement: "session", FromResult: "note"}`, analyzer.CodeUnresolvedReference},
 		{"missing output", "members.go.txt", `{Statement: "session", Result: "id", GoField: "SessionID"}`, `{Statement: "session", Result: "missing", GoField: "SessionID"}`, analyzer.CodeUnresolvedReference},
@@ -284,6 +285,9 @@ func checkResolvedImportedPlan(t *testing.T, roots []analyzer.Root) {
 	}
 	if !reflect.DeepEqual(statements[2].Args[1], database.ResultArgument(database.ValueString, "session", 0)) {
 		t.Fatalf("imported result did not bind later local query: %#v", statements[2].Args)
+	}
+	if !reflect.DeepEqual(statements[1].Args[0], database.ResultArgument(database.ValueInt64, "account", 0)) || !strings.Contains(statements[3].SQL, `"accounts"."operations"`) {
+		t.Fatalf("account result or operation receipt lost: %#v", statements)
 	}
 	members[0], members[1] = members[1], members[0]
 	if repeated, err := compiler.CompilePlans(members); err != nil || !reflect.DeepEqual(plans, repeated) {

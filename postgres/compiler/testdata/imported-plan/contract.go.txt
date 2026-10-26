@@ -6,11 +6,14 @@ import "context"
 type Resource interface {
 	Register(context.Context, Request) (Result, error)
 	Get(context.Context, Key) (*Row, error)
+	ReadOperation(context.Context, OperationKey) (*Operation, error)
 }
 
 type Request struct {
 	AccountID int64
 	SessionID string
+	OperationKey string
+	Digest string
 }
 
 type Result struct {
@@ -22,3 +25,6 @@ type Result struct {
 
 type Key struct { AccountID int64 }
 type Row struct { AccountID int64; SessionID *string }
+
+type OperationKey struct { Key string }
+type Operation struct { Key string; Digest string; AccountID int64; SessionID string }
