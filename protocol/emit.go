@@ -120,7 +120,8 @@ type PlanResultColumn struct {
 	Nullable bool               `json:"nullable,omitempty"`
 }
 
-type manifestEntry struct {
+// ManifestEntry records one owned artifact, excluding the manifest itself.
+type ManifestEntry struct {
 	Path          string                `json:"path"`
 	Mode          uint32                `json:"mode"`
 	Digest        string                `json:"digest"`
@@ -128,6 +129,22 @@ type manifestEntry struct {
 	Query         *QueryMetadata        `json:"query,omitempty"`
 	Plan          *PlanMetadata         `json:"plan,omitempty"`
 	Migration     *migration.Definition `json:"migration,omitempty"`
+}
+
+// InstanceManifest is the committed inventory of one generated database Resource.
+// It records compiled artifacts, never observed database application history.
+type InstanceManifest struct {
+	Schema            string            `json:"schema"`
+	Resource          string            `json:"resource"`
+	ResourceContract  string            `json:"resource_contract"`
+	Provider          string            `json:"provider"`
+	Backend           string            `json:"backend"`
+	Compiler          CompilerIdentity  `json:"compiler"`
+	AnalyzeDigest     string            `json:"analyze_digest"`
+	InputDigest       string            `json:"input_digest"`
+	FrozenModelDigest string            `json:"frozen_model_digest"`
+	MemberModels      map[string]string `json:"member_models"`
+	Artifacts         []ManifestEntry   `json:"artifacts"`
 }
 
 type EmitOutput struct {
@@ -404,19 +421,6 @@ func validateDiagnostics(diagnostics []analyzer.Diagnostic, limits analyzer.Limi
 }
 
 func validateManifests(request EmitRequest, artifacts []StagedArtifact, migrationDefinitions map[string]migration.Definition) error {
-	type instanceManifest struct {
-		Schema            string            `json:"schema"`
-		Resource          string            `json:"resource"`
-		ResourceContract  string            `json:"resource_contract"`
-		Provider          string            `json:"provider"`
-		Backend           string            `json:"backend"`
-		Compiler          CompilerIdentity  `json:"compiler"`
-		AnalyzeDigest     string            `json:"analyze_digest"`
-		InputDigest       string            `json:"input_digest"`
-		FrozenModelDigest string            `json:"frozen_model_digest"`
-		MemberModels      map[string]string `json:"member_models"`
-		Artifacts         []manifestEntry   `json:"artifacts"`
-	}
 	byResource := map[string][]StagedArtifact{}
 	for _, artifact := range artifacts {
 		byResource[artifact.Resource] = append(byResource[artifact.Resource], artifact)
@@ -476,7 +480,7 @@ func validateManifests(request EmitRequest, artifacts []StagedArtifact, migratio
 		}
 		var manifestArtifact *StagedArtifact
 		var schemaArtifact *StagedArtifact
-		entries := make([]manifestEntry, 0, len(instanceArtifacts))
+		entries := make([]ManifestEntry, 0, len(instanceArtifacts))
 		for index := range instanceArtifacts {
 			artifact := &instanceArtifacts[index]
 			if _, allowed := expected[resource][artifact.Path]; !allowed {
@@ -518,12 +522,12 @@ func validateManifests(request EmitRequest, artifacts []StagedArtifact, migratio
 			if artifact.Path == "dataaccess/"+resource+"/schema/schema.sql" {
 				schemaArtifact = artifact
 			}
-			entries = append(entries, manifestEntry{Path: artifact.Path, Mode: artifact.Mode, Digest: artifact.Digest, OwningMembers: artifact.OwningMembers, Query: artifact.Query, Plan: artifact.Plan, Migration: artifact.Migration})
+			entries = append(entries, ManifestEntry{Path: artifact.Path, Mode: artifact.Mode, Digest: artifact.Digest, OwningMembers: artifact.OwningMembers, Query: artifact.Query, Plan: artifact.Plan, Migration: artifact.Migration})
 		}
 		if manifestArtifact == nil || schemaArtifact == nil || !reflect.DeepEqual(manifestArtifact.OwningMembers, owners[resource]) || !reflect.DeepEqual(schemaArtifact.OwningMembers, owners[resource]) || manifestArtifact.Migration != nil || schemaArtifact.Migration != nil {
 			return fmt.Errorf("Resource %s has invalid schema or manifest ownership", resource)
 		}
-		var manifest instanceManifest
+		var manifest InstanceManifest
 		if err := decodeRequest(manifestArtifact.Bytes, &manifest); err != nil {
 			return fmt.Errorf("invalid staged manifest: %w", err)
 		}
@@ -802,9 +806,9 @@ func compileEmit(request EmitRequest) ([]StagedArtifact, analyzer.DiagnosticCode
 			relative := "migrations/" + definition.Identity.Member + "/" + definition.Identity.Name + ".sql"
 			artifacts = append(artifacts, stagedSQL(item.assignment, []string{definition.Identity.Member}, request, relative, migrationArtifact.SQL, &definition))
 		}
-		entries := make([]manifestEntry, 0, len(artifacts)-start)
+		entries := make([]ManifestEntry, 0, len(artifacts)-start)
 		for _, artifact := range artifacts[start:] {
-			entries = append(entries, manifestEntry{Path: artifact.Path, Mode: artifact.Mode, Digest: artifact.Digest, OwningMembers: artifact.OwningMembers, Query: artifact.Query, Plan: artifact.Plan, Migration: artifact.Migration})
+			entries = append(entries, ManifestEntry{Path: artifact.Path, Mode: artifact.Mode, Digest: artifact.Digest, OwningMembers: artifact.OwningMembers, Query: artifact.Query, Plan: artifact.Plan, Migration: artifact.Migration})
 		}
 		sort.Slice(entries, func(i, j int) bool { return entries[i].Path < entries[j].Path })
 		modelDigests := make(map[string]string, len(item.members))
@@ -815,19 +819,7 @@ func compileEmit(request EmitRequest) ([]StagedArtifact, analyzer.DiagnosticCode
 			}
 			modelDigests[member.MemberID] = modelDigest
 		}
-		manifest, err := json.Marshal(struct {
-			Schema            string            `json:"schema"`
-			Resource          string            `json:"resource"`
-			ResourceContract  string            `json:"resource_contract"`
-			Provider          string            `json:"provider"`
-			Backend           string            `json:"backend"`
-			Compiler          CompilerIdentity  `json:"compiler"`
-			AnalyzeDigest     string            `json:"analyze_digest"`
-			InputDigest       string            `json:"input_digest"`
-			FrozenModelDigest string            `json:"frozen_model_digest"`
-			MemberModels      map[string]string `json:"member_models"`
-			Artifacts         []manifestEntry   `json:"artifacts"`
-		}{"plystra.data-instance-manifest/v1", resource, item.assignment.ResourceContract, item.assignment.Provider, item.assignment.Backend, request.Compiler, request.AnalyzeDigest, request.InputDigest, request.FrozenModelDigest, modelDigests, entries})
+		manifest, err := json.Marshal(InstanceManifest{"plystra.data-instance-manifest/v1", resource, item.assignment.ResourceContract, item.assignment.Provider, item.assignment.Backend, request.Compiler, request.AnalyzeDigest, request.InputDigest, request.FrozenModelDigest, modelDigests, entries})
 		if err != nil {
 			return nil, analyzer.CodeEmitArtifact, err
 		}

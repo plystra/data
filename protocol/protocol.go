@@ -522,14 +522,21 @@ func decodeRequest(payload []byte, value any) error {
 }
 
 func validateCompilerAndBuild(identity CompilerIdentity, build BuildContext) error {
+	if err := validateCompilerIdentity(identity); err != nil {
+		return err
+	}
+	if strings.TrimSpace(build.GOOS) == "" || strings.TrimSpace(build.GOARCH) == "" {
+		return fmt.Errorf("Go build context is incomplete")
+	}
+	return nil
+}
+
+func validateCompilerIdentity(identity CompilerIdentity) error {
 	if identity.ModulePath != ModulePath || strings.TrimSpace(identity.ModuleVersion) == "" || identity.CommandImportPath != CommandImportPath || identity.AnalyzeProtocol != AnalyzeSchema || identity.EmitProtocol != EmitSchema || identity.DeclarationLanguage != DeclarationLanguage || strings.TrimSpace(identity.GoToolchain) == "" {
 		return fmt.Errorf("compiler identity is incomplete or incompatible")
 	}
 	if !validModuleChecksum(identity.ModuleChecksum) || !validDigest(identity.ManifestDigest) {
 		return fmt.Errorf("compiler identity digest is invalid")
-	}
-	if strings.TrimSpace(build.GOOS) == "" || strings.TrimSpace(build.GOARCH) == "" {
-		return fmt.Errorf("Go build context is incomplete")
 	}
 	return nil
 }

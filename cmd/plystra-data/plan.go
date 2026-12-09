@@ -59,16 +59,7 @@ func runPlan(args []string, stdout, stderr io.Writer) int {
 	}
 	plan, err := project.PlanCurrentProject(ctx, root, project.SourceOptions{Offline: *offline}, resourceInputs)
 	if err != nil {
-		var rejected *project.EmitAnalysisError
-		if errors.As(err, &rejected) {
-			for _, diagnostic := range rejected.Diagnostics {
-				fmt.Fprintf(stderr, "%s: %s\n", diagnostic.Code, diagnostic.Message)
-			}
-		} else if errors.Is(err, project.ErrEmitInput) || errors.Is(err, project.ErrInvalidActivation) || errors.Is(err, project.ErrDatabaseSelection) || errors.Is(err, project.ErrInvalidAssignments) {
-			fmt.Fprintln(stderr, "plystra-data: "+err.Error())
-		} else {
-			writeAnalyzeError(err, stderr)
-		}
+		writeGenerateError(err, stderr)
 		return 2
 	}
 	current, err := inspectConfiguredResources(ctx, root, *offline)

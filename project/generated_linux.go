@@ -13,7 +13,7 @@ const atomicInstallSupported = true
 func unsafeGeneratedInfo(info fs.FileInfo) bool              { return info.Mode()&fs.ModeSymlink != 0 }
 func generatedModeMatches(actual, expected fs.FileMode) bool { return actual == expected }
 
-func renameGeneratedFirst(root, _ *os.Root, stage string, _ fs.FileInfo) (attempted bool, err error) {
+func renameGenerated(root, _ *os.Root, stage, destination string, _ fs.FileInfo) (attempted bool, err error) {
 	// Linux renameat2(RENAME_NOREPLACE) fails closed on older kernels/filesystems.
 	// It cannot assert the source inode. The caller must verify the installed
 	// identity, complete output and Project root, preserving uncertain commits.
@@ -32,7 +32,10 @@ func renameGeneratedFirst(root, _ *os.Root, stage string, _ fs.FileInfo) (attemp
 	if err != nil {
 		return false, err
 	}
-	to, _ := syscall.BytePtrFromString("dataaccess")
+	to, err := syscall.BytePtrFromString(destination)
+	if err != nil {
+		return false, err
+	}
 	_, _, errno := syscall.Syscall6(trap, parent.Fd(), uintptr(unsafe.Pointer(from)), parent.Fd(), uintptr(unsafe.Pointer(to)), 1, 0)
 	runtime.KeepAlive(parent)
 	if errno != 0 {

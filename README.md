@@ -163,7 +163,7 @@ type identities are bound to the analyze result.
 `postgres/compiler.CompilePlans` lowers these bindings and assertions into
 typed atomic plan templates. PostgreSQL provider generation supports the
 directly callable SELECTs, INSERT/UPDATE/DELETE mutations, and callable atomic
-plans described below. First installation is described below; updates remain incomplete.
+plans described below. First installation and regeneration are described below.
 The `postgres/compiler.CompileSchema` lowerer turns normalized models assigned to one
 database Resource into deterministic PostgreSQL schema DDL, including scalar
 types, defaults, constraints, indexes, and same-Resource foreign keys; it
@@ -538,7 +538,7 @@ Literal bindings remain driver parameters; they are never interpolated into
 query SQL. Generated methods construct the same typed arguments directly in
 Go, including fresh byte slices and the existing UTC microsecond timestamp codec.
 Generated plan methods bind these templates through authored access contracts.
-Data-owned first installation is described below; artifact updates remain incomplete.
+Data-owned installation and regeneration are described below.
 
 The runtime `database.Plan` can bind an argument to a prior result with
 `database.ResultArgument(kind, statementID, zeroBasedColumn)`. Validation
@@ -773,8 +773,9 @@ public types to an ordinary public package; similarly spelled public segments
 such as `internalized` remain supported.
 
 Emit itself writes no application files. The Data-owned `generate` command
-provides first installation and read-only drift checks outside the generic Core
-CLI; updates and retained-history orchestration remain incomplete. This
+provides first installation, verified updates and read-only drift checks outside
+the generic Core CLI. Installed migration definitions and SQL are retained
+without inferring database application history. This
 bounded provider subset does not complete AuthN/AuthZ persistence or their
 domain-specific security workflows.
 
@@ -914,13 +915,17 @@ changed inputs or rejected analysis/emission return no artifact plan.
 JSON output has schema `plystra.data-emit-plan/v1` with the validated `request`
 and `response`, including artifact bytes and provenance; text lists artifact
 paths and digests. Planning changes no Project files, selects or binds no Core
-Resource, and installs nothing. It does not inspect a database, observe target
-migration history, supply retained historical artifacts, or approve/apply a
-migration. It is a generation artifact plan, separate from migration planning;
-retained-history orchestration and artifact updates remain incomplete.
+Resource, and installs nothing. It validates existing per-Resource manifests
+and the complete installed tree before supplying exact migration definitions
+and SQL to the selected emitter. Retained migrations preserve their original
+compiler identity; removing, changing or moving their authored ownership fails.
+The frozen request includes all emitted migrations, including newly compiled
+ones, so a fresh replan has the same identity after installation. It does not
+inspect a database, observe applied history, or approve/apply a migration.
+This is a generation artifact plan, separate from migration planning.
 
 `plystra-data generate --project DIR [--format text|json] [--offline]` installs
-the complete validated artifact set into an absent `dataaccess/` tree. It uses
+the complete validated artifact set into `dataaccess/`. It uses
 the selected compiler's `PlanCurrentProject` flow and reconstructs the frozen
 input identity immediately before installation, rechecking selected compiler,
 source/type snapshot, build context, module/workspace inputs, Data assignments,
@@ -934,18 +939,23 @@ database provider visibility, contract and backend checks remain mandatory.
 
 All artifacts are written and verified in one private staging directory beneath
 the Project, on the destination volume. One directory rename publishes the
-whole tree and never replaces an existing destination, including an empty
-unknown directory created concurrently. A tree already present when installation
-starts succeeds without a write only if its complete contents match the current
-validated plan. A destination created during staging is refused even if its
-contents match; the command does not retry or silently adopt that other install.
-Changed, unknown, extra, or missing entries cause an explicit refusal; generation
-does not overwrite or repair them. Symlinks, Windows reparse points, unsafe paths,
+whole tree during first installation and never replaces a destination created
+concurrently. An already identical tree succeeds without a write. For an update,
+the command independently validates the old per-Resource ownership manifests,
+every inventoried file, and the absence of extra entries. It stages the new
+tree, rechecks inputs and old output, moves the old tree to a private backup,
+then publishes the staged tree with another no-replace rename. This update is
+not one atomic exchange: the destination is briefly absent between renames.
+Only unchanged previously owned projections can be replaced or removed;
+retained migration SQL and definitions must remain exact. Removing the last
+assignment without migrations removes its verified tree; an empty first
+generation creates no directory. Unknown, edited, extra or missing entries
+block generation without repair. Symlinks, Windows reparse points, unsafe paths,
 and mode changes are rejected. The filesystem checks compare every artifact's
 bytes, digest, compiler-validated ownership/provenance, and effective native
 mode; Windows checks the read-only attribute because it does not represent
 POSIX owner/group permission bits. The no-replace commit is implemented on
-Windows and Linux; other platforms reject first installation before staging.
+Windows and Linux; other platforms reject writes before staging.
 Windows binds rename to the already opened and verified staging directory,
 rather than reopening its mutable Project-relative name. On both platforms,
 success additionally requires that the installed directory retains that exact
@@ -959,6 +969,12 @@ detected identity or tree inconsistency returns an explicit indeterminate
 installation, never success or a claimed rollback. The command
 preserves installed, staged, and moved evidence and reports the staging name
 for inspection before retrying; it does not remove or restore user directories.
+During updates, a confirmed failure before publication restores the exact old
+directory only while the backup and staging still match and the destination is
+absent. A changed destination, uncertain move, post-publication verification
+failure or failed cleanup preserves the remaining evidence and reports both
+staging and backup names. A leftover update backup blocks further planning or
+installation until it is inspected; no automatic crash recovery is claimed.
 Package callers can identify this outcome with `ErrInstallationIndeterminate`;
 the public command exits with an error and performs no automatic retry.
 The identity, tree and root checks run sequentially rather than observing one
@@ -981,9 +997,9 @@ any failed post-rename identity/tree/root verification preserves evidence and
 reports an indeterminate installation. This includes cancellation that prevents
 post-commit verification; it never claims rollback. A hard process kill or power
 loss may retain private staging; this is not a crash-recovery or durability protocol.
-Updates, backend/provider switches, retained/applied migration history, and
-migration approval/apply are separate unfinished features. A filesystem install
-or drift result never claims current backend history or service acceptance.
+Backend and provider switches, online planning against applied migration history,
+and migration approval and execution are separate operations. A filesystem
+installation or drift check establishes the state of the generated artifacts.
 
 ## Module
 
@@ -1008,7 +1024,7 @@ on Windows and Linux. Set `PLYSTRA_TEST_CORE_CLI` to the absolute `plystra`
 executable (`plystra.exe` on Windows), then run:
 
 ```powershell
-go test -tags=integration ./cmd/plystra-data -run '^TestPublicGenerateWithCoreCLI$' -count=1 -timeout=600s
+go test -tags=integration ./cmd/plystra-data -run '^TestPublicGenerateWithCoreCLI$' -count=1 -timeout=1200s
 ```
 
 This test serves the current Data source through a disposable versioned file
@@ -1017,12 +1033,29 @@ public Data command and real Core Resource inspection from an absent
 `dataaccess/` tree, checks DISTINCT, NOT and named LIMIT/OFFSET SQL, verifies
 the generated provider and database contracts are discovered, and Go-builds the
 installed provider, with ordinary and race-instrumented Data commands and
-provider builds in separate subtests. Idempotent generation, `generate --check`
-and extra-file drift refusals preserve file inventory, contents, identities,
-modification times and modes. Authored initialization and malformed
+provider builds in separate subtests. It then changes current schema/query
+intent, adds a migration, verifies read-only stale detection, installs the
+update and verifies obsolete query removal and exact old migration retention.
+Fresh replans and checks remain stable after both installations. Idempotent
+generation, `generate --check` and extra-file drift refusals preserve inventory,
+contents, identities, modification times and modes. Authored initialization and malformed
 application tests never execute. This is generation/discovery acceptance;
 it does not contact PostgreSQL or establish application runtime or release
 consumption from a public module proxy.
+
+Installed migration upgrade acceptance runs separately:
+
+```powershell
+go test -tags=integration ./project -run '^TestGeneratedUpdatePreservesAppliedMigrationPostgres$' -count=1
+```
+
+With `PLYSTRA_RUN_POSTGRES_INTEGRATION=1` and `PLYSTRA_TEST_DATABASE_URL`, it
+creates an isolated test database, installs and applies an initial migration,
+and seeds through emitted SQL. It then updates generated output under a new
+compiler identity, verifies the original definition and SQL remain exact,
+applies only the added migration, and reads the existing row through the
+updated emitted query. The observed original database-history entry remains
+unchanged. The same named test supports `-race`.
 
 Generated SELECT, mutation and atomic-plan consumer checks compile the emitted
 provider and call its public Resource contract in normal and race modes:

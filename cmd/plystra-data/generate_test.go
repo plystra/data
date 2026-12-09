@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/plystra/data/project"
+	"github.com/plystra/data/protocol"
 	"golang.org/x/mod/module"
 	modzip "golang.org/x/mod/zip"
 )
@@ -36,8 +37,8 @@ func TestGenerateArgumentsAndCheckHelp(t *testing.T) {
 
 func TestGenerateReportsIndeterminateInstallation(t *testing.T) {
 	var stderr bytes.Buffer
-	writeGenerateError(&project.IndeterminateInstallation{Stage: ".plystra-data-stage-evidence", Cause: project.ErrGeneratedPath}, &stderr)
-	for _, want := range []string{"indeterminate", "preserve dataaccess and staging", ".plystra-data-stage-evidence", "no rollback claimed"} {
+	writeGenerateError(&project.IndeterminateInstallation{Stage: ".plystra-data-stage-evidence", Backup: ".plystra-data-stage-evidence-previous", Cause: project.ErrGeneratedPath}, &stderr)
+	for _, want := range []string{"indeterminate", "preserve dataaccess and staging", ".plystra-data-stage-evidence", ".plystra-data-stage-evidence-previous", "no rollback claimed"} {
 		if !strings.Contains(stderr.String(), want) {
 			t.Fatalf("missing %q in uncertain install diagnostic: %s", want, &stderr)
 		}
@@ -94,6 +95,10 @@ import("example.com/app/access";"github.com/plystra/data/declaration")
 var Accounts=declaration.Member[access.Resource]{Namespace:"accounts",Tables:[]declaration.Table{{ID:"users",Columns:[]declaration.Column{{ID:"id",Type:"int64"}}}},Queries:[]declaration.Query{{ID:"read",Method:"Read",Cardinality:"many",Operation:"select",Table:declaration.Ref{Symbol:"users"},Projection:[]declaration.Projection{{Column:"id"}},Results:[]declaration.ResultField{{ID:"id",GoField:"ID",Source:"id",Type:"int64"}}}}}
 func init(){panic("authored initialization must not execute")}
 `
+	initialMigration := `declaration.Migration{ID:"create-users",Version:1,
+Snapshot:[]declaration.MigrationSchema{{Namespace:"accounts",Tables:[]declaration.Table{{ID:"users",Columns:[]declaration.Column{{ID:"id",Type:"int64"}}}}}},
+Operations:[]declaration.MigrationOperation{{Kind:"create-table",Table:declaration.Ref{Symbol:"users"}}}}`
+	model = strings.Replace(model, "Queries:[]declaration.Query", "Migrations:[]declaration.Migration{"+initialMigration+"},Queries:[]declaration.Query", 1)
 	if coreCLI != "" {
 		contract = strings.Replace(contract, "type Request struct{}", "type Request struct{After int64; Size int64; Skip int64}", 1)
 		model = strings.Replace(model, `Table:declaration.Ref{Symbol:"users"},Projection:`, `Table:declaration.Ref{Symbol:"users"},Distinct:true,
@@ -164,9 +169,9 @@ func main(){
 	t.Setenv("INSTALL_CORE_RESULT", strings.Replace(coreResourceFixture, "example.com/app/dataaccess.New", "example.com/app/dataaccess/database.primary/providers/accounts.user/v1.New", 1))
 	before := snapshotAnalyzeProject(t, root)
 	beforeFiles := generationFileState(t, root, before)
-	budget := 120 * time.Second
+	budget := 8 * time.Minute
 	if coreCLI != "" {
-		budget = 4 * time.Minute
+		budget = 12 * time.Minute
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), budget)
 	defer cancel()
@@ -204,6 +209,10 @@ func main(){
 	if !bytes.Contains(installed[provider], []byte("//plystra:implements-resource accounts.access/v1")) {
 		t.Fatal("ordinary access provider was not installed")
 	}
+	if repeated := invoke(false); repeated["installed"] != false || repeated["input_digest"] != result["input_digest"] || !reflect.DeepEqual(installed, snapshotAnalyzeProject(t, root)) {
+		t.Fatal("fresh migration replan changed its own output or input identity")
+	}
+	assertGenerationFileState(t, root, installedFiles)
 	if coreCLI != "" {
 		query := installed["dataaccess/database.primary/queries/accounts.user/v1/read.sql"]
 		if !bytes.Contains(query, []byte(`SELECT DISTINCT "id"`)) || !bytes.Contains(query, []byte(`(NOT ("id" <= $1))`)) || !bytes.Contains(query, []byte(`ORDER BY "id" ASC LIMIT $2 OFFSET $3;`)) {
@@ -225,22 +234,69 @@ func main(){
 		if visible != 2 {
 			t.Fatalf("Core Resource visibility = %#v", configured.Instances)
 		}
-		if repeated := invoke(false); repeated["installed"] != false || repeated["input_digest"] != result["input_digest"] || !reflect.DeepEqual(installed, snapshotAnalyzeProject(t, root)) {
-			t.Fatal("idempotent public generation changed files or input identity")
-		}
-		assertGenerationFileState(t, root, installedFiles)
 	}
 	checked := invoke(true)
 	if checked["installed"] != false || checked["input_digest"] != result["input_digest"] || !reflect.DeepEqual(installed, snapshotAnalyzeProject(t, root)) {
 		t.Fatal("generated check changed files or drifted on its own provider visibility")
 	}
 	assertGenerationFileState(t, root, installedFiles)
+	// Change current query/schema intent while preserving the initial migration.
+	oldMigration := installed["dataaccess/database.primary/migrations/accounts.user/v1/create-users.sql"]
+	updatedModel := strings.Replace(model, `ID:"read"`, `ID:"browse"`, 1)
+	updatedModel = strings.Replace(updatedModel, `Columns:[]declaration.Column{{ID:"id",Type:"int64"}}`, `Columns:[]declaration.Column{{ID:"id",Type:"int64"},{ID:"label",Type:"string",Nullable:true}}`, 1)
+	newMigration := `declaration.Migration{ID:"add-label",Version:2,Predecessors:[]declaration.Ref{{Symbol:"create-users"}},
+Snapshot:[]declaration.MigrationSchema{{Namespace:"accounts",Tables:[]declaration.Table{{ID:"users",Columns:[]declaration.Column{{ID:"id",Type:"int64"}}}}}},
+Operations:[]declaration.MigrationOperation{{Kind:"add-column",Table:declaration.Ref{Symbol:"users"},Column:declaration.Column{ID:"label",Type:"string",Nullable:true}}}}`
+	updatedModel = strings.Replace(updatedModel, "Migrations:[]declaration.Migration{"+initialMigration+"}", "Migrations:[]declaration.Migration{"+initialMigration+","+newMigration+"}", 1)
+	writeAnalyzeFixture(t, filepath.Join(root, "model", "member.go"), []byte(updatedModel))
+	updateBefore := snapshotAnalyzeProject(t, root)
+	updateFiles := generationFileState(t, root, updateBefore)
+	command := exec.CommandContext(ctx, binary, "generate", "--project", root, "--offline", "--check")
+	var staleOut, staleErr bytes.Buffer
+	command.Stdout, command.Stderr = &staleOut, &staleErr
+	exit, ok := command.Run().(*exec.ExitError)
+	if !ok || exit.ExitCode() != 2 || staleOut.Len() != 0 || !strings.Contains(staleErr.String(), project.ErrGeneratedDrift.Error()) || !reflect.DeepEqual(updateBefore, snapshotAnalyzeProject(t, root)) {
+		t.Fatalf("stale check did not preserve output: %s, %s", &staleOut, &staleErr)
+	}
+	assertGenerationFileState(t, root, updateFiles)
+	updated := invoke(false)
+	if updated["installed"] != true || updated["input_digest"] == result["input_digest"] {
+		t.Fatalf("source update was not installed: %#v", updated)
+	}
+	updatedFiles := snapshotAnalyzeProject(t, root)
+	if !bytes.Equal(updatedFiles["dataaccess/database.primary/migrations/accounts.user/v1/create-users.sql"], oldMigration) || len(updatedFiles["dataaccess/database.primary/migrations/accounts.user/v1/add-label.sql"]) == 0 || len(updatedFiles["dataaccess/database.primary/queries/accounts.user/v1/browse.sql"]) == 0 || len(updatedFiles["dataaccess/database.primary/queries/accounts.user/v1/read.sql"]) != 0 {
+		t.Fatal("update lost migration history, new output, or obsolete cleanup")
+	}
+	manifestPath := "dataaccess/database.primary/manifest.json"
+	oldManifest, oldErr := protocol.ParseInstanceManifest(installed[manifestPath])
+	newManifest, newErr := protocol.ParseInstanceManifest(updatedFiles[manifestPath])
+	if oldErr != nil || newErr != nil {
+		t.Fatalf("migration manifest decode: %v, %v", oldErr, newErr)
+	}
+	var oldDefinition, newDefinition any
+	for _, item := range oldManifest.Artifacts {
+		if item.Migration != nil {
+			oldDefinition = item.Migration
+		}
+	}
+	for _, item := range newManifest.Artifacts {
+		if item.Migration != nil && item.Migration.Identity.Name == "create-users" {
+			newDefinition = item.Migration
+		}
+	}
+	if oldDefinition == nil || !reflect.DeepEqual(oldDefinition, newDefinition) {
+		t.Fatal("original migration definition was relabeled")
+	}
+	for _, check := range []bool{true, false} {
+		if repeated := invoke(check); repeated["installed"] != false || repeated["input_digest"] != updated["input_digest"] || !reflect.DeepEqual(updatedFiles, snapshotAnalyzeProject(t, root)) {
+			t.Fatal("updated output did not reach stable replan identity")
+		}
+	}
 	// Compile the actual installed provider; never execute application tests.
 	runAnalyzeGo(t, root, 45*time.Second, append(buildArgs, "./dataaccess/...")...)
-	if !reflect.DeepEqual(installed, snapshotAnalyzeProject(t, root)) {
+	if !reflect.DeepEqual(updatedFiles, snapshotAnalyzeProject(t, root)) {
 		t.Fatal("provider build changed Project files")
 	}
-	assertGenerationFileState(t, root, installedFiles)
 	if coreCLI != "" {
 		writeAnalyzeFixture(t, filepath.Join(root, "dataaccess", "extra.txt"), []byte("unowned output\n"))
 		drift := snapshotAnalyzeProject(t, root)

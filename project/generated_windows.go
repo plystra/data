@@ -58,7 +58,7 @@ func generationNTError(status uintptr) error {
 	return syscall.Errno(errno)
 }
 
-func renameGeneratedFirst(root, stagedRoot *os.Root, stage string, identity fs.FileInfo) (attempted bool, err error) {
+func renameGenerated(root, stagedRoot *os.Root, stage, destination string, identity fs.FileInfo) (attempted bool, err error) {
 	parent, err := root.Open(".")
 	if err != nil {
 		return false, err
@@ -95,7 +95,10 @@ func renameGeneratedFirst(root, stagedRoot *os.Root, stage string, identity fs.F
 		return false, ErrGeneratedPath
 	}
 	info := generationRenameInfo{RootDirectory: syscall.Handle(parent.Fd())}
-	target, _ := syscall.UTF16FromString("dataaccess")
+	target, err := syscall.UTF16FromString(destination)
+	if err != nil || len(target) > len(info.FileName) {
+		return false, ErrGeneratedPath
+	}
 	copy(info.FileName[:], target)
 	info.FileNameLength = uint32((len(target) - 1) * 2)
 	status, _, _ = generationNtSetInformationFile.Call(uintptr(source), uintptr(unsafe.Pointer(&ioStatus)),

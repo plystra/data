@@ -106,6 +106,15 @@ func PlanCurrentProject(ctx context.Context, projectRoot string, options SourceO
 	if err != nil {
 		return EmitPlan{}, ErrEmitInput
 	}
+	generationRoot, err := openGenerationRoot(root)
+	if err != nil {
+		return EmitPlan{}, err
+	}
+	defer generationRoot.Close()
+	previous, err := readInstalledGeneration(ctx, generationRoot)
+	if err != nil {
+		return EmitPlan{}, err
+	}
 	before, err := snapshotModuleInputs(ctx, root, sourceGoEnvironment(options.Offline))
 	if err != nil {
 		return EmitPlan{}, err
@@ -172,9 +181,23 @@ func PlanCurrentProject(ctx context.Context, projectRoot string, options SourceO
 	if err != nil {
 		return EmitPlan{}, err
 	}
+	if err := bindMigrationHistory(&request, previous); err != nil {
+		return EmitPlan{}, err
+	}
 	response, err := invokeSelectedEmitter(ctx, binary, request)
 	if err != nil {
 		return EmitPlan{}, err
+	}
+	// Include newly compiled migrations in the frozen retained set before the
+	// first installation, so a fresh replan has the same input identity.
+	if response.Status == protocol.StatusSucceeded && !reflect.DeepEqual(request.MigrationHistory, retainedMigrations(response.Output.Artifacts)) {
+		if err := bindMigrationHistory(&request, response.Output.Artifacts); err != nil {
+			return EmitPlan{}, err
+		}
+		response, err = invokeSelectedEmitter(ctx, binary, request)
+		if err != nil {
+			return EmitPlan{}, err
+		}
 	}
 	confirmed, err := compilerselection.Resolve(ctx, root, compilerselection.Options{Offline: options.Offline})
 	if err != nil || !reflect.DeepEqual(selection, confirmed) {
@@ -192,6 +215,10 @@ func PlanCurrentProject(ctx context.Context, projectRoot string, options SourceO
 	after, err := snapshotModuleInputs(ctx, root, sourceGoEnvironment(options.Offline))
 	currentAssignments, assignmentErr := readSourceFile(filepath.Join(root, "plystra.data.yaml"), MaxAssignmentDocumentBytes)
 	if err != nil || assignmentErr != nil || !reflect.DeepEqual(before, after) || !bytes.Equal(assignmentBytes, currentAssignments) {
+		return EmitPlan{}, ErrEmitInput
+	}
+	currentGeneration, err := readInstalledGeneration(ctx, generationRoot)
+	if err != nil || !reflect.DeepEqual(previous, currentGeneration) {
 		return EmitPlan{}, ErrEmitInput
 	}
 	if err := os.RemoveAll(private); err != nil {

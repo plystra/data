@@ -22,6 +22,7 @@ type GenerationInputs struct {
 	configuration []byte
 	assignments   []byte
 	modules       moduleInputs
+	generated     []protocol.StagedArtifact
 }
 
 func CaptureGenerationInputs(ctx context.Context, projectRoot string, options SourceOptions) (GenerationInputs, error) {
@@ -30,6 +31,10 @@ func CaptureGenerationInputs(ctx context.Context, projectRoot string, options So
 		return GenerationInputs{}, err
 	}
 	defer root.Close()
+	generated, err := readInstalledGeneration(ctx, root)
+	if err != nil {
+		return GenerationInputs{}, err
+	}
 	info, err := root.Lstat("plystra.yaml")
 	if err != nil {
 		return GenerationInputs{}, ErrEmitInput
@@ -47,7 +52,7 @@ func CaptureGenerationInputs(ctx context.Context, projectRoot string, options So
 		return GenerationInputs{}, err
 	}
 	assignments, err := readSourceFile(filepath.Join(projectRoot, "plystra.data.yaml"), MaxAssignmentDocumentBytes)
-	return GenerationInputs{identity: identity, configuration: configuration, modules: modules, assignments: assignments}, err
+	return GenerationInputs{identity: identity, configuration: configuration, modules: modules, assignments: assignments, generated: generated}, err
 }
 
 // Recheck reconstructs the request from current verified inputs and accepted
@@ -62,6 +67,10 @@ func (inputs GenerationInputs) Recheck(ctx context.Context, projectRoot string, 
 		return err
 	}
 	defer root.Close()
+	generated, err := readInstalledGeneration(ctx, root)
+	if err != nil || !reflect.DeepEqual(generated, inputs.generated) || preserveMigrations(generated, plan.Response.Output.Artifacts) != nil {
+		return ErrEmitInput
+	}
 	identity, err := root.Stat(".")
 	if err != nil || !os.SameFile(identity, inputs.identity) {
 		return ErrEmitInput
@@ -128,7 +137,7 @@ func (inputs GenerationInputs) Recheck(ctx context.Context, projectRoot string, 
 	response := protocol.AnalyzeResponse{Schema: protocol.AnalyzeSchema, Phase: protocol.AnalyzePhase, RequestID: analysis.RequestID,
 		InputDigest: analysis.InputDigest, Status: protocol.StatusSucceeded, Output: plan.Request.Analyze, OutputDigest: plan.Request.AnalyzeDigest}
 	current, err := PrepareEmitRequest(module.Module.Mod.Path, analysis, response, assignments, configured)
-	if err != nil || current.InputDigest != plan.Request.InputDigest {
+	if err != nil || bindMigrationHistory(&current, plan.Response.Output.Artifacts) != nil || current.InputDigest != plan.Request.InputDigest {
 		return ErrEmitInput
 	}
 	if err := os.RemoveAll(private); err != nil {

@@ -21,19 +21,20 @@ import (
 var (
 	ErrGeneratedDrift            = errors.New("Data generated output differs; existing files will not be overwritten")
 	ErrGeneratedPath             = errors.New("Data generated path is unsafe or unavailable")
-	ErrAtomicInstall             = errors.New("Data atomic first installation is unavailable")
+	ErrAtomicInstall             = errors.New("Data transactional installation is unavailable")
 	ErrInstallationIndeterminate = errors.New("Data installation outcome is indeterminate")
 )
 
 // IndeterminateInstallation preserves the evidence location after an uncertain
 // native commit. It never asserts that filesystem changes were rolled back.
 type IndeterminateInstallation struct {
-	Stage string
-	Cause error
+	Stage  string
+	Backup string
+	Cause  error
 }
 
 func (e *IndeterminateInstallation) Error() string {
-	return fmt.Sprintf("%s: %v; preserve dataaccess and staging %s (including moved directories); inspect before retrying; no rollback claimed", ErrInstallationIndeterminate, e.Cause, e.Stage)
+	return fmt.Sprintf("%s: %v; preserve dataaccess and staging %s (backup %s, including moved directories); inspect before retrying; no rollback claimed", ErrInstallationIndeterminate, e.Cause, e.Stage, e.Backup)
 }
 
 func (e *IndeterminateInstallation) Unwrap() []error {
@@ -55,9 +56,10 @@ type GenerationResult struct {
 	OutputDigest string `json:"output_digest"`
 }
 
-// InstallGenerated publishes a complete tree only when dataaccess is absent.
+// InstallGenerated publishes a complete validated tree, preserving migrations.
 // Recheck must verify the current compiler, source and configuration inputs.
-// Existing identical output is accepted without any write. Updates are refused.
+// Existing identical output is accepted without any write. Updates require an
+// intact previous ownership inventory and retain the old tree until verified.
 func InstallGenerated(ctx context.Context, projectRoot string, plan EmitPlan, recheck func(context.Context) error) (result GenerationResult, err error) {
 	if recheck == nil {
 		return result, ErrEmitInput
@@ -73,14 +75,38 @@ func InstallGenerated(ctx context.Context, projectRoot string, plan EmitPlan, re
 		return result, err
 	}
 	defer root.Close()
+	if err := checkPendingGeneration(root); err != nil {
+		return GenerationResult{}, err
+	}
 	result = GenerationResult{Artifacts: len(plan.Response.Output.Artifacts), InputDigest: plan.Request.InputDigest, OutputDigest: plan.Response.OutputDigest}
+	var previous []protocol.StagedArtifact
+	var previousIdentity fs.FileInfo
 	if _, statErr := root.Lstat("dataaccess"); !errors.Is(statErr, fs.ErrNotExist) {
 		if statErr != nil {
 			return GenerationResult{}, ErrGeneratedPath
 		}
-		if err := checkGeneratedTree(ctx, root, "dataaccess", plan); err != nil {
+		if checkGeneratedTree(ctx, root, "dataaccess", plan) == nil {
+			if err := recheck(ctx); err != nil {
+				return GenerationResult{}, err
+			}
+			if err := checkGeneratedTree(ctx, root, "dataaccess", plan); err != nil {
+				return GenerationResult{}, err
+			}
+			return result, ctx.Err()
+		}
+		previous, err = readInstalledGeneration(ctx, root)
+		if err != nil {
 			return GenerationResult{}, err
 		}
+		if err := preserveMigrations(previous, plan.Response.Output.Artifacts); err != nil {
+			return GenerationResult{}, err
+		}
+		previousIdentity, err = root.Lstat("dataaccess")
+		if err != nil {
+			return GenerationResult{}, ErrGeneratedPath
+		}
+	}
+	if previousIdentity == nil && len(plan.Response.Output.Artifacts) == 0 {
 		if err := recheck(ctx); err != nil {
 			return GenerationResult{}, err
 		}
@@ -178,9 +204,18 @@ func InstallGenerated(ctx context.Context, projectRoot string, plan EmitPlan, re
 	if err := ctx.Err(); err != nil {
 		return GenerationResult{}, err
 	}
+	if previousIdentity != nil {
+		err := replaceGenerated(ctx, root, stagedRoot, stage, stageIdentity, previousIdentity, previous, plan)
+		preserveEvidence = (err == nil && len(plan.Response.Output.Artifacts) != 0) || errors.Is(err, ErrInstallationIndeterminate)
+		if err != nil {
+			return GenerationResult{}, err
+		}
+		result.Installed = true
+		return result, nil
+	}
 	// Once a native commit may have happened, verification failures preserve all
 	// evidence. A failed name-based rename alone cannot prove a rollback.
-	attempted, renameErr := renameGeneratedFirst(root, stagedRoot, stage, stageIdentity)
+	attempted, renameErr := renameGenerated(root, stagedRoot, stage, "dataaccess", stageIdentity)
 	if renameErr != nil {
 		if attempted {
 			current, statErr := root.Lstat(stage)
@@ -200,11 +235,15 @@ func InstallGenerated(ctx context.Context, projectRoot string, plan EmitPlan, re
 }
 
 func checkInstalledGeneration(ctx context.Context, root *os.Root, identity fs.FileInfo, plan EmitPlan) error {
+	return checkGenerationAt(ctx, root, "dataaccess", identity, plan)
+}
+
+func checkGenerationAt(ctx context.Context, root *os.Root, tree string, identity fs.FileInfo, plan EmitPlan) error {
 	if err := checkRootIdentity(root); err != nil {
 		return err
 	}
 	checkIdentity := func() error {
-		current, err := root.Lstat("dataaccess")
+		current, err := root.Lstat(tree)
 		if err != nil || unsafeGeneratedInfo(current) || !current.IsDir() || !os.SameFile(identity, current) {
 			return ErrGeneratedPath
 		}
@@ -213,7 +252,7 @@ func checkInstalledGeneration(ctx context.Context, root *os.Root, identity fs.Fi
 	if err := checkIdentity(); err != nil {
 		return err
 	}
-	if err := checkGeneratedTree(ctx, root, "dataaccess", plan); err != nil {
+	if err := checkGeneratedTree(ctx, root, tree, plan); err != nil {
 		return err
 	}
 	if err := checkIdentity(); err != nil {
@@ -249,6 +288,14 @@ func validateInstallPlan(plan EmitPlan) error {
 }
 
 func checkGeneratedTree(ctx context.Context, root *os.Root, tree string, plan EmitPlan) error {
+	if len(plan.Response.Output.Artifacts) == 0 {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if _, err := root.Lstat(tree); errors.Is(err, fs.ErrNotExist) {
+			return checkRootIdentity(root)
+		}
+	}
 	files := make(map[string]protocol.StagedArtifact, len(plan.Response.Output.Artifacts))
 	dirs := map[string]bool{".": true}
 	for _, artifact := range plan.Response.Output.Artifacts {
